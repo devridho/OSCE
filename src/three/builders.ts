@@ -31,12 +31,21 @@ export interface InteractiveMeta {
   wasteColor?: WasteColor;
 }
 
+export interface ColliderBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 export interface BuiltRoom {
   root: THREE.Group;
   clickables: THREE.Object3D[];
   doorPivot: THREE.Group;
+  doorHandlePivot: THREE.Group;
   npcGroups: Array<{ group: THREE.Group; mouth?: THREE.Mesh; baseY: number; isPrimary: boolean }>;
   spinners: THREE.Object3D[];
+  colliders: ColliderBox[];
   disposables: Array<{ dispose: () => void }>;
 }
 
@@ -1018,6 +1027,7 @@ export function buildStationRoom(station: StationConfig, maxAnisotropy: number):
   const npcGroups: BuiltRoom['npcGroups'] = [];
   const spinners: THREE.Object3D[] = [];
   const disposables: Array<{ dispose: () => void }> = [];
+  const colliders: ColliderBox[] = [];
 
   const W = 8.4;
   const D = 7.4;
@@ -1046,6 +1056,31 @@ export function buildStationRoom(station: StationConfig, maxAnisotropy: number):
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   root.add(floor);
+
+  // OSCE Hallway / Corridor outside entry door (+Z) for authentic First-Person Phase 1 view
+  const corridorFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(W + 2.4, 3.2),
+    makeMat({ color: 0xcbd5e1, roughness: 0.72, metalness: 0.04 }, disposables),
+  );
+  corridorFloor.rotation.x = -Math.PI / 2;
+  corridorFloor.position.set(0, -0.005, D / 2 + 1.6);
+  corridorFloor.receiveShadow = true;
+  root.add(corridorFloor);
+
+  const corridorCeiling = new THREE.Mesh(
+    new THREE.PlaneGeometry(W + 2.4, 3.2),
+    makeMat({ color: 0xf1f5f9, roughness: 0.9 }, disposables),
+  );
+  corridorCeiling.rotation.x = Math.PI / 2;
+  corridorCeiling.position.set(0, H, D / 2 + 1.6);
+  root.add(corridorCeiling);
+
+  const corridorBackWall = new THREE.Mesh(
+    new THREE.BoxGeometry(W + 2.4, H, 0.16),
+    makeMat({ color: 0xe2e8f0, roughness: 0.85 }, disposables),
+  );
+  corridorBackWall.position.set(0, H / 2, D / 2 + 3.1);
+  root.add(corridorBackWall);
 
   // Walls (soft clinical tone per template)
   const wallColorMap: Record<number, number> = {
@@ -1095,23 +1130,75 @@ export function buildStationRoom(station: StationConfig, maxAnisotropy: number):
   frontTop.position.set(0, H - 0.4, D / 2);
   root.add(frontTop);
 
-  // Animated Entry Door + Door Instruction Sheet (Fase 1!)
+  // Door Frame (Kusen Pintu Aluminium Klinis)
+  const frameMat = makeMat({ color: 0x475569, roughness: 0.35, metalness: 0.55 }, disposables);
+  const frameLeft = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.42, 0.22), frameMat));
+  frameLeft.position.set(-0.8, 1.21, D / 2);
+  root.add(frameLeft);
+  const frameRight = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.42, 0.22), frameMat));
+  frameRight.position.set(0.8, 1.21, D / 2);
+  root.add(frameRight);
+  const frameTop = addShadow(new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.08, 0.22), frameMat));
+  frameTop.position.set(0, 2.42, D / 2);
+  root.add(frameTop);
+
+  // Animated Entry Door (Composite Multi-Part) + Door Instruction Sheet (Fase 1!)
   const doorPivot = new THREE.Group();
-  doorPivot.position.set(-0.78, 0, D / 2);
-  const doorMat = makeMat({ color: 0x334155, roughness: 0.45, metalness: 0.15 }, disposables);
-  const doorLeaf = addShadow(new THREE.Mesh(new THREE.BoxGeometry(1.52, 2.36, 0.08), doorMat));
-  doorLeaf.position.set(0.76, 1.18, 0);
+  doorPivot.position.set(-0.76, 0, D / 2);
+  const doorMat = makeMat({ color: 0x334155, roughness: 0.48, metalness: 0.14 }, disposables);
+  const steelMat = makeMat({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.22 }, disposables);
+
+  const doorLeaf = addShadow(new THREE.Mesh(new THREE.BoxGeometry(1.52, 2.38, 0.08), doorMat));
+  doorLeaf.position.set(0.76, 1.19, 0);
   doorPivot.add(doorLeaf);
 
-  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.14), makeMat({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.2 }, disposables));
-  handle.position.set(1.32, 1.06, 0);
-  doorPivot.add(handle);
+  // Stainless steel bottom kickplate
+  const kickPlate = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.26, 0.088), steelMat);
+  kickPlate.position.set(0.76, 0.16, 0);
+  doorPivot.add(kickPlate);
+
+  // Clinical frosted observation glass strip on upper-right side of door
+  const glassTrim = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.82, 0.092), frameMat);
+  glassTrim.position.set(1.22, 1.68, 0);
+  doorPivot.add(glassTrim);
+  const glassPane = new THREE.Mesh(
+    new THREE.BoxGeometry(0.18, 0.76, 0.098),
+    makeMat({ color: 0xbae6fd, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.55 }, disposables),
+  );
+  glassPane.position.set(1.22, 1.68, 0);
+  doorPivot.add(glassPane);
+
+  // Two metallic door hinges on pivot edge
+  [0.45, 1.92].forEach((hy) => {
+    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.14, 10), steelMat);
+    hinge.position.set(0.01, hy, -0.045);
+    doorPivot.add(hinge);
+  });
+
+  // Backplate rose & animated lever door handle pivot
+  const handleRose = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.1, 14), steelMat);
+  handleRose.rotation.x = Math.PI / 2;
+  handleRose.position.set(1.36, 1.05, 0);
+  doorPivot.add(handleRose);
+
+  const doorHandlePivot = new THREE.Group();
+  doorHandlePivot.position.set(1.36, 1.05, 0);
+  const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.17, 10), steelMat);
+  spindle.rotation.x = Math.PI / 2;
+  doorHandlePivot.add(spindle);
+  // Outer & inner lever grips extending left from pivot
+  [-0.082, 0.082].forEach((hz) => {
+    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.028, 0.024), steelMat);
+    lever.position.set(-0.065, 0, hz);
+    doorHandlePivot.add(lever);
+  });
+  doorPivot.add(doorHandlePivot);
 
   // Door Instruction Paper pinned outside (+Z face)
   const paperTex = createDoorPaperTexture(station, maxAnisotropy);
   disposables.push(paperTex);
   const doorPaper = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.82), makeMat({ map: paperTex, roughness: 0.7 }, disposables));
-  doorPaper.position.set(0.76, 1.48, 0.05);
+  doorPaper.position.set(0.66, 1.52, 0.048);
   doorPivot.add(doorPaper);
   tagClickable(
     doorPaper,
@@ -1225,7 +1312,12 @@ export function buildStationRoom(station: StationConfig, maxAnisotropy: number):
     bush.position.set(2.4, 0.62, -2.2);
     root.add(bush);
 
-    return { root, clickables, doorPivot, npcGroups, spinners, disposables };
+    colliders.push(
+      { minX: -1.25, maxX: 1.25, minZ: -2.2, maxZ: -1.22 }, // Sofa
+      { minX: -0.76, maxX: 0.76, minZ: -0.7, maxZ: 0.1 }, // Coffee table
+    );
+
+    return { root, clickables, doorPivot, doorHandlePivot, npcGroups, spinners, colliders, disposables };
   }
 
   // =========================================================================
@@ -1313,6 +1405,15 @@ export function buildStationRoom(station: StationConfig, maxAnisotropy: number):
   const workDesk = buildDesk(2.4, 1.0, 0.78, deskColor, 0x334155, disposables);
   workDesk.position.set(0, 0, 0.35);
   root.add(workDesk);
+
+  // Common furniture colliders for Templates 1 - 9
+  colliders.push(
+    { minX: -1.22, maxX: 1.22, minZ: -0.16, maxZ: 0.86 }, // Main work desk
+    { minX: 2.42, maxX: 4.15, minZ: 0.82, maxZ: 2.28 }, // Examiner desk & chair
+    { minX: -4.2, maxX: -3.52, minZ: 0.95, maxZ: 2.05 }, // Sink
+    { minX: -4.2, maxX: -3.52, minZ: -0.45, maxZ: 0.65 }, // APD rack
+    { minX: -4.2, maxX: -3.52, minZ: -2.45, maxZ: -1.15 }, // Reference shelf
+  );
 
   const clipboard = buildClipboardAndCalculator(disposables);
   clipboard.position.set(0.72, 0.78, 0.56);
@@ -1718,5 +1819,33 @@ export function buildStationRoom(station: StationConfig, maxAnisotropy: number):
     root.add(eduPoster);
   }
 
-  return { root, clickables, doorPivot, npcGroups, spinners, disposables };
+  // Template-specific back-wall equipment & NPC colliders
+  if (station.templateId === 1) {
+    colliders.push({ minX: -2.6, maxX: 2.6, minZ: -3.7, maxZ: -2.35 });
+  } else if (station.templateId === 2 || station.templateId === 8) {
+    colliders.push({ minX: -1.12, maxX: 1.12, minZ: -3.7, maxZ: -2.05 });
+  } else if (station.templateId === 3) {
+    colliders.push({ minX: -2.78, maxX: 2.78, minZ: -3.7, maxZ: -2.2 });
+  } else if (station.templateId === 4) {
+    colliders.push({ minX: -2.45, maxX: 3.15, minZ: -3.7, maxZ: -2.25 });
+  } else if (station.templateId === 5) {
+    colliders.push(
+      { minX: -2.65, maxX: 2.65, minZ: -3.7, maxZ: -2.35 },
+      { minX: 2.05, maxX: 2.75, minZ: -1.7, maxZ: -1.0 },
+    );
+  } else if (station.templateId === 6) {
+    colliders.push(
+      { minX: -3.0, maxX: 3.0, minZ: -3.7, maxZ: -2.5 },
+      { minX: -0.34, maxX: 0.34, minZ: -1.08, maxZ: -0.42 },
+    );
+  } else if (station.templateId === 7) {
+    colliders.push(
+      { minX: -2.42, maxX: -0.28, minZ: -3.15, maxZ: -0.95 },
+      { minX: 0.92, maxX: 1.58, minZ: -1.58, maxZ: -0.92 },
+    );
+  } else if (station.templateId === 9) {
+    colliders.push({ minX: -0.42, maxX: 0.42, minZ: -1.08, maxZ: -0.28 });
+  }
+
+  return { root, clickables, doorPivot, doorHandlePivot, npcGroups, spinners, colliders, disposables };
 }

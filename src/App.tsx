@@ -7,6 +7,7 @@ import {
   ChevronUp,
   ClipboardList,
   Clock,
+  Crosshair,
   DoorOpen,
   Droplets,
   Eye,
@@ -103,8 +104,18 @@ export default function App() {
   const [phase, setPhase] = useState<PhaseType>('phase1_read');
   const [timeLeft, setTimeLeft] = useState<number>(PHASE_DURATIONS.phase1_read);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('door');
+  const [presetTrigger, setPresetTrigger] = useState(0);
+  const [entryTrigger, setEntryTrigger] = useState(0);
+  const [isEnteringRoom, setIsEnteringRoom] = useState(false);
+  const [lockTrigger, setLockTrigger] = useState(0);
+  const [isPointerLocked, setIsPointerLocked] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [muted, setMuted] = useState(false);
+
+  const selectCameraPreset = useCallback((preset: CameraPreset) => {
+    setCameraPreset(preset);
+    setPresetTrigger((n) => n + 1);
+  }, []);
 
   // Station Runtime & Modals
   const [runtime, setRuntime] = useState<StationRuntimeState>(() => createInitialRuntime('D1-S1'));
@@ -195,18 +206,19 @@ export default function App() {
     setOpenModal('none');
     setInspectorTarget(null);
     setNpcSpeaking(false);
+    setIsEnteringRoom(false);
 
     if (st.isRestStation) {
       setPhase('phase2_work');
       setTimeLeft(600); // 10 min rest
-      setCameraPreset('overview');
+      selectCameraPreset('overview');
     } else {
       setPhase('phase1_read');
       setTimeLeft(PHASE_DURATIONS.phase1_read);
-      setCameraPreset('door');
+      selectCameraPreset('door');
     }
     if (!muted) playPhaseBell();
-  }, [muted]);
+  }, [muted, selectCameraPreset]);
 
   const handleStartFullExam = (day: DayId) => {
     const queue = getStationsByDay(stations, day);
@@ -231,10 +243,16 @@ export default function App() {
   const enterPhase2Work = useCallback(() => {
     setPhase('phase2_work');
     setTimeLeft(PHASE_DURATIONS.phase2_work);
+    setIsEnteringRoom(true);
     setCameraPreset('overview');
+    setEntryTrigger((n) => n + 1);
     if (!muted) playDoorOpen();
-    showToast('Pintu terbuka — Fase 2 dimulai (9 menit mengerjakan)');
-  }, [muted, showToast]);
+  }, [muted]);
+
+  const handleDoorEntryComplete = useCallback(() => {
+    setIsEnteringRoom(false);
+    showToast('Selamat mengerjakan (9 menit) · Gunakan WASD untuk berjalan & E / Klik untuk interaksi');
+  }, [showToast]);
 
   const finalizeCurrentStation = useCallback(() => {
     if (!currentStation) return;
@@ -389,7 +407,7 @@ export default function App() {
       }
 
       if (meta.actionType === 'npc') {
-        setCameraPreset('npc');
+        selectCameraPreset('npc');
         setOpenModal('npc');
         return;
       }
@@ -638,8 +656,15 @@ export default function App() {
         station={currentStation}
         phase={phase}
         cameraPreset={cameraPreset}
+        presetTrigger={presetTrigger}
+        entryTrigger={entryTrigger}
         npcSpeaking={npcSpeaking}
+        modalOpen={openModal !== 'none' || inspectorTarget !== null || phase === 'phase3_transition'}
+        muted={muted}
+        lockTrigger={lockTrigger}
         onSelectObject={handleSelect3DObject}
+        onEntryComplete={handleDoorEntryComplete}
+        onPointerLockChange={setIsPointerLocked}
       />
 
       {/* TOP BAR HUD (Minimal Top-Left Spec + Top-Right Timer — Solid rgba, NO backdrop-blur over WebGL!) */}
@@ -813,8 +838,8 @@ export default function App() {
         </div>
       )}
 
-      {/* UNIFIED COLLAPSIBLE BOTTOM CONTROL DOCK (Zero side-panel clutter!) */}
-      {phase === 'phase2_work' && (
+      {/* UNIFIED COLLAPSIBLE BOTTOM CONTROL DOCK (Zero side-panel clutter! Appears smoothly after door walk-in) */}
+      {phase === 'phase2_work' && !isEnteringRoom && (
         <div
           className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center transition-transform duration-200"
           style={{ maxWidth: 'min(960px, 95vw)' }}
@@ -833,9 +858,21 @@ export default function App() {
               className="w-full rounded-xl border border-slate-700/90 px-3.5 py-2.5 shadow-2xl flex flex-wrap items-center justify-center gap-2"
               style={{ backgroundColor: 'rgba(15, 23, 42, 0.94)' }}
             >
-              {/* Camera Viewpoints */}
+              {/* First-Person Mode & Quick Walk-To Spots */}
               <div className="flex items-center gap-1 pr-2 border-r border-slate-700/80">
-                <Eye className="w-3.5 h-3.5 text-slate-400 mr-1 hidden sm:block" />
+                <button
+                  onClick={() => setLockTrigger((n) => n + 1)}
+                  title="Kunci kursor mouse untuk kontrol POV First-Person penuh (atau klik ganda layar)"
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                    isPointerLocked
+                      ? 'bg-teal-600 text-white'
+                      : 'bg-slate-800 text-teal-300 hover:bg-slate-700'
+                  }`}
+                >
+                  <Crosshair className="w-3.5 h-3.5" />
+                  {isPointerLocked ? 'POV Aktif (ESC)' : 'Mode POV'}
+                </button>
+                <Eye className="w-3.5 h-3.5 text-slate-400 mx-0.5 hidden sm:block" />
                 {(
                   [
                     { id: 'overview', label: 'Ruangan' },
@@ -846,10 +883,10 @@ export default function App() {
                 ).map((cam) => (
                   <button
                     key={cam.id}
-                    onClick={() => setCameraPreset(cam.id)}
-                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                    onClick={() => selectCameraPreset(cam.id)}
+                    className={`px-2 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                       cameraPreset === cam.id
-                        ? 'bg-teal-600 text-white'
+                        ? 'bg-teal-700 text-white'
                         : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                     }`}
                   >
@@ -934,7 +971,7 @@ export default function App() {
                   {currentStation.hasMicInteraction && currentStation.npc && (
                     <button
                       onClick={() => {
-                        setCameraPreset('npc');
+                        selectCameraPreset('npc');
                         setOpenModal('npc');
                       }}
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 text-white hover:bg-sky-600 text-xs font-semibold whitespace-nowrap"
@@ -953,6 +990,22 @@ export default function App() {
                   </button>
                 </div>
               )}
+
+              {/* Subtle Compact First-Person Keybind Legend inside Dock */}
+              <div className="w-full pt-1.5 mt-0.5 border-t border-slate-800/90 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                <span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono text-[10px]">WASD</kbd> Jalan
+                </span>
+                <span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono text-[10px]">Shift</kbd> Jalan Cepat
+                </span>
+                <span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono text-[10px]">Geser Mouse / Mode POV</kbd> Lihat Sekitar
+                </span>
+                <span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono text-[10px]">E / Klik</kbd> Interaksi Objek
+                </span>
+              </div>
             </div>
           )}
         </div>
