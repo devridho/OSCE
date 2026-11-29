@@ -31,6 +31,17 @@ npm run db:seed               # Lampiran A (60 obat), D (10 referensi), T1-T10
 DATABASE_URL="postgresql://postgres:PASSWORD@localhost:5432/osce?schema=public"
 ```
 
+## Port (jangan tabrakan)
+
+| Service | Port | Catatan |
+|---|---|---|
+| Frontend (Vite) | **3000** | `vite.config.ts` script dev sudah pakai `--port=3000` |
+| Backend API | **3001** | `PORT=3001` di `.env` |
+| Prisma Studio | 5555 | `npm run db:studio` |
+| PostgreSQL | 5432 | service `postgresql-x64-19` |
+
+Frontend memanggil API di `http://localhost:3001`, dan `CORS_ORIGIN` harus memuat `http://localhost:3000`.
+
 ## Perintah harian
 
 | Perintah | Fungsi |
