@@ -1,0 +1,42 @@
+# Infrastruktur dev: PostgreSQL 19 + Adminer (DB viewer ringan).
+# Jalankan: docker compose up -d
+# Hentikan: docker compose down   (data tetap di volume osce_pgdata)
+# Reset total: docker compose down -v
+
+# Variabel dibaca dari file .env di root repo (sudah di-gitignore).
+# Buat .env berisi minimal: POSTGRES_PASSWORD=...
+# Contoh lihat .env.example.
+
+services:
+  db:
+    image: postgres:19-alpine
+    container_name: osce-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-osce}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Buat .env di root repo, isi POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-osce}
+    ports:
+      # Default 5433 karena 5432 biasa dipakai Postgres lokal.
+      - "${PG_PORT:-5433}:5432"
+    volumes:
+      # Mount ke root /var/lib/postgresql agar PG 19 bisa bikin subfolder versioning.
+      - osce_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-osce} -d ${POSTGRES_DB:-osce}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  adminer:
+    image: adminer:latest
+    container_name: osce-adminer
+    restart: unless-stopped
+    ports:
+      - "${ADMINER_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  osce_pgdata:
