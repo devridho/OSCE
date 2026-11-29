@@ -193,6 +193,104 @@ async function main() {
     });
   }
 
+  console.log('Seeding 6 Kompetensi UKAI (matriks blueprint)...');
+  const competencies = [
+    { code: 'C1', name: 'Pengumpulan data dan informasi', minStations: 2, trigger: 'Membuka buku referensi, menggali data dari pasien atau dokumen, mencatat data.' },
+    { code: 'C2', name: 'Penetapan masalah', minStations: 3, trigger: 'Menandai masalah (DRP, produk tidak layak, hasil di luar spesifikasi).' },
+    { code: 'C3', name: 'Penyelesaian masalah', minStations: 3, trigger: 'Memilih solusi, tindakan, atau rekomendasi yang tepat.' },
+    { code: 'C4', name: 'Pencatatan dan pelaporan', minStations: 3, trigger: 'Mengisi form, worksheet, berita acara, surat pesanan, atau form MESO.' },
+    { code: 'C5', name: 'Komunikasi efektif', minStations: 4, trigger: 'Dialog dengan pasien atau dokter, memastikan pasien paham.' },
+    { code: 'C6', name: 'Sikap dan perilaku profesional', minStations: 9, trigger: 'Cuci tangan, APD, cek identitas pasien, menjaga kerahasiaan, mematuhi regulasi.' }
+  ];
+  for (const c of competencies) {
+    await prisma.competency.upsert({
+      where: { code: c.code },
+      update: { name: c.name, description: `${c.trigger} Minimal ${c.minStations} station per periode ujian.` },
+      create: { code: c.code, name: c.name, description: `${c.trigger} Minimal ${c.minStations} station per periode ujian.` }
+    });
+  }
+
+  console.log('Seeding Lampiran F: pemetaan soal Day 1-3 ke template...');
+  // Nomor template di brief (1-10, istirahat = 10) -> kode template lokal (istirahat = T5)
+  const briefToLocal = { 1: 'T1', 2: 'T2', 3: 'T3', 4: 'T4', 5: 'T6', 6: 'T7', 7: 'T8', 8: 'T9', 9: 'T10', 10: 'T5' };
+  // Mic hanya aktif di template 6, 7, 9 (brief) = T7, T8, T10 (lokal)
+  const micCodes = new Set(['T7', 'T8', 'T10']);
+
+  const lampiranF = [
+    { day: 'Day 1', s: 1, title: 'Edukasi pasien (KIE)', t: 9, note: 'Data pasien, buku referensi (ISO, MIMS, DiPiro), rubrik KIE, DRP, PIO.' },
+    { day: 'Day 1', s: 2, title: 'Pemusnahan obat', t: 5, note: 'Isi berita acara (ada template), obat ED dan belum ED, saksi, alur regulasi.' },
+    { day: 'Day 1', s: 3, title: 'Swamedikasi', t: 6, note: 'Rak obat, tiga jenis obat, clue (hamil atau menyusui), obat keras pengecoh.' },
+    { day: 'Day 1', s: 4, title: 'Analisis HPLC', t: 3, note: 'Dummy HPLC, soal dengan spektrum, hitung kadar, interpretasi, worksheet.' },
+    { day: 'Day 1', s: 5, title: 'Istirahat', t: 10, note: 'Tanpa soal.' },
+    { day: 'Day 1', s: 6, title: 'Studi stabilitas', t: 1, note: 'Climatic chamber, worksheet 1 dan 2, ACC penguji, kondisi akselerasi dan long term.' },
+    { day: 'Day 1', s: 7, title: 'Rekonstitusi sirup kering (compounding dan dispensing)', t: 8, note: 'Hitung dosis, volume pelarut sampai garis batas, kebersihan, etiket, BUD, PIO.' },
+    { day: 'Day 1', s: 8, title: 'RKO', t: 4, note: 'Data 1 tahun, jumlah pesan, pilih PBF (ada yang tidak eligible), safety stock, waktu tunggu, farmakoekonomi.' },
+    { day: 'Day 1', s: 9, title: 'Uji disolusi', t: 3, note: 'Data hasil disolusi, rumus, karantina atau tolak, reformulasi, Farmakope.' },
+    { day: 'Day 1', s: 10, title: 'DRP', t: 7, note: 'Kasus dengan interaksi obat, ganti obat, rekomendasi, lalu PIO; referensi ISO, MIMS, drug interaction checker.' },
+    { day: 'Day 2', s: 1, title: 'Visite rawat inap (cek DRP)', t: 7, note: 'Buku referensi ISO, MIMS, DiPiro, Stockley.' },
+    { day: 'Day 2', s: 2, title: 'Compounding', t: 8, note: 'Timbangan, alat racik, etiket, wadah salep, obat.' },
+    { day: 'Day 2', s: 3, title: 'Konseling', t: 9, note: 'Perlengkapan: ISO, MIMS, DiPiro.' },
+    { day: 'Day 2', s: 4, title: 'Hitung kadar dari hasil spektro', t: 3, note: 'Kurva hasil spektro.' },
+    { day: 'Day 2', s: 5, title: 'Istirahat', t: 10, note: 'Tanpa soal.' },
+    { day: 'Day 2', s: 6, title: 'Reorder Point dan Surat Pesanan', t: 4, note: 'Hitung ROP, buat SP.' },
+    { day: 'Day 2', s: 7, title: 'Injeksi steril dengan teknik aseptis (produksi industri)', t: 2, note: 'LAF, pembuatan injeksi aseptis.' },
+    { day: 'Day 2', s: 8, title: 'Rekonstitusi meropenem (RS)', t: 8, note: 'LAF atau BSC, hitung konsentrasi, ambil volume pelarut, teknik aseptis.' },
+    { day: 'Day 2', s: 9, title: 'Swamedikasi ibu hamil', t: 6, note: 'Beberapa obat pilihan, buku referensi; pilih obat aman untuk ibu hamil dan beri PIO.' },
+    { day: 'Day 2', s: 10, title: 'Klasifikasi limbah medis', t: 5, note: 'Kantong limbah kuning, cokelat, ungu; obat-obatan yang akan dibuang.' },
+    { day: 'Day 3', s: 1, title: 'Pemusnahan obat rusak dan kedaluwarsa', t: 5, note: 'Parasetamol tablet (rusak), Ventolin inhaler (baik), hidrokortison krim (kedaluwarsa), Sanmol sirup (bocor), tablet lain (baik). Memisahkan, menyusun di rak karantina, mengisi berita acara, mengikuti SOP.' },
+    { day: 'Day 3', s: 2, title: 'Susut pengeringan (LOD)', t: 3, note: 'Timbang awal, oven, timbang akhir, hitung persen susut pengeringan, simpulkan memenuhi spesifikasi atau tidak.' },
+    { day: 'Day 3', s: 3, title: 'KIE pasien konstipasi', t: 9, note: 'Pasien laki-laki konstipasi yang memakai antikoagulan. Pilihan: Microlax, bisakodil supositoria, Laxadine. Menggali riwayat BAB, lama keluhan, obat, tanda bahaya; edukasi serat, air 2-3 L per hari, aktivitas fisik, tidak mengejan.' },
+    { day: 'Day 3', s: 4, title: 'Peracikan obat epilepsi anak', t: 8, note: 'BB 15 kg, dosis 1 mg/kgBB, Topamax 25 mg tablet, resep m.f. pulv. dtd. No. LX, S t.d.d. pulv. I. Hitung dosis dan jumlah tablet, pengencer, teknik puyer, kemasan dan etiket.' },
+    { day: 'Day 3', s: 5, title: 'Istirahat', t: 10, note: 'Tanpa soal.' },
+    { day: 'Day 3', s: 6, title: 'Perhitungan RKO', t: 4, note: 'Captopril dan amlodipin: pemakaian rata-rata, stok tersedia, lead time, safety stock, kebutuhan, jumlah pemesanan.' },
+    { day: 'Day 3', s: 7, title: 'Perhitungan faktor (F)', t: 3, note: 'Faktor pengenceran, faktor koreksi bila memakai baku dengan kadar tertentu, aplikasi pada analisis lab atau peracikan.' },
+    { day: 'Day 3', s: 8, title: 'DRP pasien stroke', t: 7, note: 'Nifedipin OROS, nikardipin IV, pasien memakai NGT. Nifedipin OROS tidak boleh digerus atau lewat NGT; rekomendasi ke dokter dan monitoring tekanan darah dan nadi.' },
+    { day: 'Day 3', s: 9, title: 'MESO', t: 9, note: 'Kanker payudara dengan doksorubisin dan 5-FU; keluhan lemas, pucat, pusing 2 minggu. Identifikasi efek samping, tingkat keparahan, form MESO, rekomendasi ke dokter; monitoring Hb, leukosit, trombosit, fungsi jantung.' },
+    { day: 'Day 3', s: 10, title: '(belum diterima dari tim farmasi)', t: null, note: 'Akan dipetakan setelah soalnya ada.' }
+  ];
+
+  const templateRows = await prisma.template.findMany({ select: { id: true, code: true } });
+  const templateIdByCode = Object.fromEntries(templateRows.map((t) => [t.code, t.id]));
+
+  const dayNames = ['Day 1', 'Day 2', 'Day 3'];
+  for (const dayName of dayNames) {
+    const foundDay = await prisma.examDay.findFirst({ where: { name: dayName } });
+    const day = foundDay || (await prisma.examDay.create({ data: { name: dayName, isActive: true } }));
+
+    for (const row of lampiranF.filter((r) => r.day === dayName)) {
+      const code = row.t ? briefToLocal[row.t] : null;
+      const npcConfig = {
+        briefTemplateNo: row.t,
+        localTemplateCode: code,
+        micEnabled: code ? micCodes.has(code) : false,
+        // T1 (brief 1): worksheet 2 baru terbuka setelah worksheet 1 di-ACC penguji
+        requiresAccGate: code === 'T1',
+        pending: row.t === null,
+        roles: row.t === 10 ? [] : ['EXAMINER', 'PATIENT']
+      };
+      const data = {
+        templateId: templateIdByCode[code || 'T10'],
+        examDayId: day.id,
+        sequenceNumber: row.s,
+        title: row.title,
+        scenarioText: row.note,
+        npcConfig,
+        expectedActions: null,
+        stationItemsJson: null
+      };
+
+      const existing = await prisma.stationCase.findFirst({
+        where: { examDayId: day.id, sequenceNumber: row.s },
+        select: { id: true }
+      });
+      if (existing) {
+        await prisma.stationCase.update({ where: { id: existing.id }, data });
+      } else {
+        await prisma.stationCase.create({ data });
+      }
+    }
+  }
+
   console.log('Seed completed successfully.');
 }
 
