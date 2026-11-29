@@ -34,6 +34,15 @@ export default defineConfig(() => {
       },
     },
     server: {
+      port: 3000,
+      // Backend API (Devana) jalan di 3001 supaya tidak bentrok dengan Vite.
+      // Frontend cukup fetch('/api/...') -> diteruskan ke sini saat dev.
+      proxy: {
+        '/api': {
+          target: 'http://localhost:3001',
+          changeOrigin: true,
+        },
+      },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
