@@ -1,0 +1,493 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  schemas  = ["public", "auth", "master", "exam", "attempt", "gamification"]
+}
+
+// ============================================================
+// ENUMS — Kontrak tim (3D + Backend)
+// ============================================================
+enum Role {
+  STUDENT
+  LECTURER
+  ADMIN
+  EXAMINER
+
+  @@schema("public")
+}
+
+enum DrugCondition {
+  GOOD
+  DAMAGED
+  LEAKING
+  EXPIRED
+  BROKEN_SEAL
+  PRECIPITATE
+
+  @@schema("public")
+}
+
+enum TemplateCode {
+  T1
+  T2
+  T3
+  T4
+  T5
+  T6
+  T7
+  T8
+  T9
+  T10
+
+  @@schema("public")
+}
+
+enum NpcAnim {
+  IDLE
+  TALK_LIPSYNC
+
+  @@schema("public")
+}
+
+enum Phase {
+  READ
+  WORK
+  MOVE
+  BREAK
+
+  @@schema("public")
+}
+
+enum AttemptStatus {
+  PREPARING
+  IN_PROGRESS
+  COMPLETED
+  ABORTED
+
+  @@schema("public")
+}
+
+enum SubmissionStatus {
+  READING
+  WORKING
+  MOVING
+  SUBMITTED
+  GRADED
+
+  @@schema("public")
+}
+
+enum ActionType {
+  MOVE
+  CLICK_NPC
+  CLICK_ITEM
+  FORM_FILL
+  DIALOG_CHOICE
+  TIMER_EVENT
+  NPC_TALK
+
+  @@schema("public")
+}
+
+enum ItemType {
+  DRUG
+  EQUIPMENT
+  DOCUMENT
+  SAMPLE
+  TOOL
+
+  @@schema("public")
+}
+
+// ============================================================
+// CORE
+// ============================================================
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  nim           String?  @unique
+  name          String
+  passwordHash  String   @map("password_hash")
+  role          Role     @default(STUDENT)
+  program       String?
+  faculty       String?
+  year          Int?
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  attempts      ExamAttempt[]
+  userBadges    UserBadge[]
+
+  @@index([role])
+  @@index([nim])
+  @@schema("auth")
+  @@map("users")
+
+}
+
+model Template {
+  id            String   @id @default(cuid())
+  code          TemplateCode @unique
+  name          String
+  type          String   // CLINICAL_INTERVIEW | TECHNICAL_LAB | BREAK | ADMINISTRATIVE
+  setting       String
+  description   String   @db.Text
+  durationSec   Int      @default(540) @map("duration_sec")
+  prepSec       Int      @default(60) @map("prep_sec")
+  moveSec       Int      @default(60) @map("move_sec")
+  npcRoles      Json     @map("npc_roles") // [{role,label,animDefaults}]
+  stationItemsSchema Json? @map("station_items_schema")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  stationCases  StationCase[]
+  rubricCriterias RubricCriteria[]
+
+  @@index([code])
+  @@schema("master")
+  @@map("templates")
+}
+
+// ============================================================
+// LAMPIRAN A — Bank Obat (35 Kategori)
+// ============================================================
+model DrugBank {
+  id              String   @id @default(cuid())
+  categoryName    String   @map("category_name")
+  genericName     String   @map("generic_name")
+  tradeName       String   @map("trade_name")
+  strength        String?
+  dosageForm      String   @map("dosage_form")
+  atcCode         String?  @map("atc_code")
+  storage         String?
+  conditionEnum   DrugCondition @default(GOOD) @map("condition_enum")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  stationItems    StationItem[]
+
+  @@index([genericName])
+  @@index([tradeName])
+  @@index([categoryName])
+  @@index([conditionEnum])
+  @@schema("master")
+  @@map("drug_bank")
+
+}
+
+// ============================================================
+// LAMPIRAN D — Referensi Digital & Regulasi (10 Kelompok)
+// ============================================================
+model ReferenceBook {
+  id          String   @id @default(cuid())
+  group       String   // nama kelompok referensi
+  title       String
+  author      String?
+  year        Int?
+  url         String?
+  type        String   // REGULATION | PHARMACOPOEIA | GUIDELINE | DIGITAL_TOOL | MONOGRAPH
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  caseReferences CaseReference[]
+
+  @@index([group])
+  @@index([type])
+  @@schema("master")
+  @@map("reference_books")
+
+}
+
+// ============================================================
+// LAMPIRAN F — Day 1–3 & Skenario
+// ============================================================
+model ExamDay {
+  id          String   @id @default(cuid())
+  name        String   // Day 1, Day 2, Day 3
+  date        DateTime?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  stationCases StationCase[]
+  attempts    ExamAttempt[]
+
+  @@schema("exam")
+  @@map("exam_days")
+
+}
+
+model StationCase {
+  id              String   @id @default(cuid())
+  templateId      String   @map("template_id")
+  examDayId       String?  @map("exam_day_id")
+  sequenceNumber  Int      @map("sequence_number")
+  title           String
+  scenarioText    String   @db.Text @map("scenario_text")
+  expectedActions Json?    @map("expected_actions")
+  npcConfig       Json     @map("npc_config") // dialog tree, anim triggers, hidden clues
+  rubricSnapshot  Json?    @map("rubric_snapshot")
+  stationItemsJson Json?   @map("station_items_json")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  template        Template @relation(fields: [templateId], references: [id])
+  examDay         ExamDay? @relation(fields: [examDayId], references: [id])
+  stationItems    StationItem[]
+  caseReferences  CaseReference[]
+  npcDialogNodes  NpcDialogNode[]
+  rubricCriterias RubricCriteria[]
+  submissions     StationSubmission[]
+
+  @@index([templateId])
+  @@index([examDayId])
+  @@index([sequenceNumber])
+  @@schema("exam")
+  @@map("station_cases")
+
+}
+
+model StationItem {
+  id            String   @id @default(cuid())
+  stationCaseId String   @map("station_case_id")
+  drugBankId    String?  @map("drug_bank_id")
+  itemType      ItemType @map("item_type")
+  objectId3d    String   @map("object_id_3d") // ID klikable di scene Three.js
+  labelId       String?  @map("label_id")      // ID label dinamis di texture
+  metadata      Json     // { condition, quantity, unit, serial_no, batch, expiry }
+  position      Json     // { x, y, z }
+  rotation      Json?    // { x, y, z }
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  stationCase   StationCase @relation(fields: [stationCaseId], references: [id])
+  drugBank      DrugBank?   @relation(fields: [drugBankId], references: [id])
+
+  @@index([stationCaseId])
+  @@index([drugBankId])
+  @@index([objectId3d])
+  @@schema("exam")
+  @@map("station_items")
+}
+
+model CaseReference {
+  id              String @id @default(cuid())
+  stationCaseId   String @map("station_case_id")
+  referenceBookId String @map("reference_book_id")
+  relevanceNote   String? @map("relevance_note")
+
+  stationCase   StationCase   @relation(fields: [stationCaseId], references: [id])
+  referenceBook ReferenceBook @relation(fields: [referenceBookId], references: [id])
+
+  @@unique([stationCaseId, referenceBookId])
+  @@schema("exam")
+  @@map("case_references")
+
+}
+
+// ============================================================
+// NPC & DIALOG
+// ============================================================
+model NpcDialogNode {
+  id              String   @id @default(cuid())
+  stationCaseId   String   @map("station_case_id")
+  role            String   // pasien / informan / asesor / rekan diskusi
+  triggerKeywords String[] @map("trigger_keywords") // kata kunci STT / klik
+  responseText    String   @db.Text @map("response_text")
+  responseAudioUrl String? @map("response_audio_url")
+  hiddenClue      Boolean  @default(false) @map("hidden_clue") // clue tersembunyi T6/T7/T9
+  prerequisiteId  String?  @map("prerequisite_id")
+  animAfter       NpcAnim  @default(TALK_LIPSYNC) @map("anim_after")
+  pointsIfAsked   Int      @default(0) @map("points_if_asked")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  stationCase     StationCase @relation(fields: [stationCaseId], references: [id])
+  prerequisites   NpcDialogNode? @relation("DialogPrereq", fields: [prerequisiteId], references: [id])
+  nextNodes       NpcDialogNode[] @relation("DialogPrereq")
+
+  @@index([stationCaseId])
+  @@index([role])
+  @@schema("exam")
+  @@map("npc_dialog_nodes")
+
+}
+
+// ============================================================
+// RUBRIK — 6 Kompetensi UKAI
+// ============================================================
+model Competency {
+  id              String @id @default(cuid())
+  code            String @unique // C1–C6
+  name            String
+  description     String? @db.Text
+  maxTotalScore   Int    @default(100) @map("max_total_score")
+
+  rubricCriterias RubricCriteria[]
+
+  @@schema("master")
+  @@map("competencies")
+
+}
+
+model RubricCriteria {
+  id              String   @id @default(cuid())
+  templateId      String   @map("template_id")
+  competencyId    String   @map("competency_id")
+  criteriaJson    Json     @map("criteria_json") // array {subCriteria, maxScore, weight}
+  maxScore        Int      @default(20) @map("max_score")
+  version         Int      @default(1)
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  template        Template @relation(fields: [templateId], references: [id])
+  competency      Competency @relation(fields: [competencyId], references: [id])
+  stationCase     StationCase? @relation(fields: [stationCaseId], references: [id])
+  stationCaseId   String?  @map("station_case_id")
+
+  @@index([templateId])
+  @@index([competencyId])
+  @@schema("exam")
+  @@map("rubric_criteria")
+}
+
+// ============================================================
+// UJIAN (ATTEMPT & SUBMISSION)
+// ============================================================
+model ExamAttempt {
+  id                String   @id @default(cuid())
+  userId            String   @map("user_id")
+  examDayId         String?  @map("exam_day_id")
+  status            AttemptStatus @default(PREPARING)
+  startedAt         DateTime? @map("started_at")
+  finishedAt        DateTime? @map("finished_at")
+  totalScore        Int?     @map("total_score")
+  competencyScores  Json?    @map("competency_scores") // {C1:score, C2:score,...}
+  finalGrade        String?  @map("final_grade") // SANGAT BAIK / BAIK / CUKUP / PERLU PERBAIKAN
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  user              User     @relation(fields: [userId], references: [id])
+  examDay           ExamDay? @relation(fields: [examDayId], references: [id])
+  submissions       StationSubmission[]
+  actionLogs        ActionLog[]
+  audioTranscripts  AudioTranscript[]
+  userBadges        UserBadge[]
+
+  @@index([userId])
+  @@index([examDayId])
+  @@index([status])
+  @@index([createdAt])
+  @@schema("attempt")
+  @@map("exam_attempts")
+}
+
+model StationSubmission {
+  id              String   @id @default(cuid())
+  attemptId       String   @map("attempt_id")
+  stationCaseId   String   @map("station_case_id")
+  stationNumber   Int      @map("station_number") // 1–10
+  status          SubmissionStatus @default(READING)
+  startedAt       DateTime? @map("started_at")
+  finishedAt      DateTime? @map("finished_at")
+  // --- 23 Form dinamis (5 pola) JSONB ---
+  worksheetData   Json?    @map("worksheet_data")
+  // --- pertanyaan yang diajukan peserta ke NPC ---
+  askedQuestions  Json?    @map("asked_questions") // [{key, text, answer, points}]
+  // --- aksi 3D yang tercatat ---
+  actionLogsJson  Json?    @map("action_logs_json") // ringkasan untuk query cepat
+  evaluatorNotes  String?  @db.Text @map("evaluator_notes")
+  rubricScores    Json?    @map("rubric_scores") // {criteriaId:score, ...}
+  totalScore      Int?     @map("total_score")
+  autoScore       Int?     @map("auto_score")
+  manualScore     Int?     @map("manual_score")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  attempt         ExamAttempt @relation(fields: [attemptId], references: [id])
+  stationCase     StationCase @relation(fields: [stationCaseId], references: [id])
+
+  @@index([attemptId])
+  @@index([stationCaseId])
+  @@index([stationNumber])
+  @@index([status])
+  @@unique([attemptId, stationNumber])
+  @@schema("attempt")
+  @@map("station_submissions")
+}
+
+// ============================================================
+// LOGGING & AUDIT
+// ============================================================
+model ActionLog {
+  id            String   @id @default(cuid())
+  attemptId     String   @map("attempt_id")
+  submissionId  String?  @map("submission_id")
+  actionType    ActionType @map("action_type")
+  objectId      String?  @map("object_id") // object_id_3d atau npc_role
+  metadata      Json     // {x,y,z,formField,value,dialogNodeId,durationMs}
+  timestamp     DateTime @default(now())
+
+  attempt       ExamAttempt @relation(fields: [attemptId], references: [id])
+
+  @@index([attemptId])
+  @@index([submissionId])
+  @@index([actionType])
+  @@index([timestamp])
+  @@schema("attempt")
+  @@map("action_logs")
+}
+
+model AudioTranscript {
+  id            String   @id @default(cuid())
+  attemptId     String   @map("attempt_id")
+  submissionId  String?  @map("submission_id")
+  npcNodeId     String?  @map("npc_node_id")
+  transcriptText String  @db.Text @map("transcript_text")
+  confidence    Float?
+  durationMs    Int?     @map("duration_ms")
+  processedAt   DateTime @default(now()) @map("processed_at")
+
+  attempt       ExamAttempt @relation(fields: [attemptId], references: [id])
+
+  @@index([attemptId])
+  @@index([submissionId])
+  @@schema("attempt")
+  @@map("audio_transcripts")
+
+}
+
+// ============================================================
+// GAMIFIKASI
+// ============================================================
+model Badge {
+  id            String   @id @default(cuid())
+  code          String   @unique
+  name          String
+  description   String   @db.Text
+  iconUrl       String?  @map("icon_url")
+  requirement   Json     // {type:"STREAK|PERFECT|COMPLETE_DAY", params:{}}
+  pointsValue   Int      @default(0) @map("points_value")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  userBadges    UserBadge[]
+
+  @@schema("gamification")
+  @@map("badges")
+}
+
+model UserBadge {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  badgeId     String   @map("badge_id")
+  attemptId   String?  @map("attempt_id")
+  awardedAt   DateTime @default(now()) @map("awarded_at")
+
+  user        User       @relation(fields: [userId], references: [id])
+  badge       Badge      @relation(fields: [badgeId], references: [id])
+  attempt     ExamAttempt? @relation(fields: [attemptId], references: [id])
+
+  @@unique([userId, badgeId])
+  @@index([userId])
+  @@index([badgeId])
+  @@schema("gamification")
+  @@map("user_badges")
+
+}

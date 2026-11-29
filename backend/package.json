@@ -1,0 +1,28 @@
+{
+  "name": "osce-backend",
+  "version": "1.0.0",
+  "description": "Backend OSCE Apoteker (UKMPPAI) \u2014 PostgreSQL + Prisma, multi-schema",
+  "main": "index.js",
+  "scripts": {
+    "db:push": "prisma db push",
+    "db:seed": "prisma db seed",
+    "db:studio": "prisma studio --port 5555",
+    "db:reset": "prisma db push --force-reset && prisma db seed",
+    "db:verify": "node scripts/verify-db.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "prisma": "^6.19.3",
+    "ts-node": "^10.9.2",
+    "typescript": "^7.0.2"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.3"
+  }
+}
