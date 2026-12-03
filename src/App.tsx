@@ -18,6 +18,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { GodotRoom } from './godot/GodotRoom';
 import { INITIAL_LEADERBOARD } from './data/bankData';
 import { getStationsByDay, INITIAL_STATIONS } from './data/stationsData';
 import { InspectionModal, InspectorTarget } from './components/InspectionModal';
@@ -70,6 +71,7 @@ function formatTimer(sec: number): string {
 }
 
 export default function App() {
+  const [useGodot, setUseGodot] = useState(() => new URLSearchParams(window.location.search).get('renderer') === 'godot');
   // Persistent User & Gamification State
   const [participantName, setParticipantName] = useState<string>(() => {
     return localStorage.getItem('osce_participant_name') || 'Calon Apoteker';
@@ -243,11 +245,11 @@ export default function App() {
   const enterPhase2Work = useCallback(() => {
     setPhase('phase2_work');
     setTimeLeft(PHASE_DURATIONS.phase2_work);
-    setIsEnteringRoom(true);
+    setIsEnteringRoom(!useGodot);
     setCameraPreset('overview');
     setEntryTrigger((n) => n + 1);
     if (!muted) playDoorOpen();
-  }, [muted]);
+  }, [muted, useGodot]);
 
   const handleDoorEntryComplete = useCallback(() => {
     setIsEnteringRoom(false);
@@ -652,7 +654,16 @@ export default function App() {
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-slate-900">
       {/* FULL-SCREEN 3D SCENE VIEWPORT (100% Unobstructed Center) */}
-      <OsceSceneCanvas
+      {useGodot && !currentStation.isRestStation ? <GodotRoom key={currentStation.id}
+        station={currentStation}
+        active={phase === 'phase2_work' && openModal === 'none' && !inspectorTarget}
+        onSelect={handleSelect3DObject}
+        onToggleDock={() => setDockCollapsed(c => !c)}
+        onFallback={() => {
+          setUseGodot(false);
+          showToast('Godot tidak tersedia. Melanjutkan dengan Three.js.');
+        }}
+      /> : <OsceSceneCanvas
         station={currentStation}
         phase={phase}
         cameraPreset={cameraPreset}
@@ -665,7 +676,7 @@ export default function App() {
         onSelectObject={handleSelect3DObject}
         onEntryComplete={handleDoorEntryComplete}
         onPointerLockChange={setIsPointerLocked}
-      />
+      />}
 
       {/* TOP BAR HUD (Minimal Top-Left Spec + Top-Right Timer — Solid rgba, NO backdrop-blur over WebGL!) */}
       <div className="pointer-events-none absolute top-4 left-4 right-4 z-20 flex items-start justify-between gap-4">
@@ -684,6 +695,11 @@ export default function App() {
         </div>
 
         <div className="pointer-events-auto flex items-center gap-2">
+          {!currentStation.isRestStation && <button
+            className="rounded-xl bg-slate-900 px-3 py-2 text-xs text-white border border-slate-700"
+            disabled={isEnteringRoom} onClick={() => setUseGodot(value => !value)}>
+            {useGodot ? 'Gunakan Three.js' : 'Coba Godot'}
+          </button>}
           {/* 3-Phase Timer Readout */}
           <div
             className="rounded-xl border border-slate-700/80 px-4 py-2 text-white shadow-lg flex items-center gap-3"
@@ -859,7 +875,7 @@ export default function App() {
               style={{ backgroundColor: 'rgba(15, 23, 42, 0.94)' }}
             >
               {/* First-Person Mode & Quick Walk-To Spots */}
-              <div className="flex items-center gap-1 pr-2 border-r border-slate-700/80">
+              {(!useGodot || currentStation.isRestStation) && <div className="flex items-center gap-1 pr-2 border-r border-slate-700/80">
                 <button
                   onClick={() => setLockTrigger((n) => n + 1)}
                   title="Kunci kursor mouse untuk kontrol POV First-Person penuh (atau klik ganda layar)"
@@ -893,7 +909,7 @@ export default function App() {
                     {cam.label}
                   </button>
                 ))}
-              </div>
+              </div>}
 
               {/* Clinical Station Actions */}
               {currentStation.isRestStation ? (
