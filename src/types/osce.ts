@@ -81,12 +81,16 @@ export interface DialoguePrompt {
   isIntro?: boolean;
 }
 
+export type VoiceGender = 'male' | 'female';
+
 export interface NpcConfig {
   name: string;
+  gender?: VoiceGender;
   role: NpcRole;
   roleLabel: string;
   greeting: string;
   fallbackReply: string;
+  clinicalProfile?: string;
   hiddenClues: HiddenClue[];
   quickPrompts: DialoguePrompt[];
 }
@@ -173,7 +177,7 @@ export interface StationRuntimeState {
   stage1AccApproved: boolean;
   stage1AccFeedback?: string;
   quarantineSelections: Record<string, 'layak' | 'karantina'>;
-  wasteSelections: Record<string, WasteColor>;
+  wasteSelections: Record<string, string>;
   selectedDrugIds: string[];
   demonstratedDevice: boolean;
   reconstitutionVolumeMl: number;

@@ -1,297 +1,617 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, HelpCircle, Mic, MicOff, Send, Volume2, VolumeX, X } from 'lucide-react';
-import { DialoguePrompt, StationConfig, StationRuntimeState } from '../types/osce';
-import { speakIndonesian } from '../utils/sound';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  ClipboardEdit,
+  Loader2,
+  Mic,
+  RotateCcw,
+  Send,
+  Square,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { StationConfig, StationRuntimeState } from '../types/osce';
+import {
+  prefetchSpeech,
+  resolveNpcGender,
+  speakIndonesian,
+  stopNpcSpeechOnly,
+  stopSpeech,
+  unlockAudioContext,
+} from '../utils/sound';
+import {
+  getStationPrefetchLines,
+  hasDisclosedPatientName,
+  isPatientNpc,
+} from '../utils/npcConsultation';
+import {
+  isMicSupported,
+  transcribeRecordedAudio,
+  UniversalMicRecorder,
+} from '../utils/micRecorder';
 
 interface NpcDialogueModalProps {
   station: StationConfig;
   runtime: StationRuntimeState;
   muted: boolean;
+  hasGatheredInfo: boolean;
   onToggleMute: () => void;
   onSpeakingChange: (speaking: boolean) => void;
-  onSendUtterance: (utterance: string, forcedPrompt?: DialoguePrompt) => { npcReply: string; unlockedClueLabel?: string };
+  onSendUtterance: (utterance: string) => Promise<{ npcReply: string; unlockedClueLabels?: string[] }>;
+  onProceedToWorksheet?: () => void;
   onClose: () => void;
-}
-
-interface BrowserSpeechRecognition {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  start: () => void;
-  stop: () => void;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: ((ev: { error: string }) => void) | null;
-  onend: (() => void) | null;
 }
 
 export const NpcDialogueModal: React.FC<NpcDialogueModalProps> = ({
   station,
   runtime,
   muted,
+  hasGatheredInfo,
   onToggleMute,
   onSpeakingChange,
   onSendUtterance,
+  onProceedToWorksheet,
   onClose,
 }) => {
   const npc = station.npc;
   const [inputText, setInputText] = useState('');
-  const [isListening, setIsListening] = useState(false);
-  const [micStatus, setMicStatus] = useState<string>('');
-  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [isNpcThinking, setIsNpcThinking] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [speechDetected, setSpeechDetected] = useState(false);
+  const [livePreview, setLivePreview] = useState('');
+  const [recordedDraft, setRecordedDraft] = useState<string | null>(null);
+  const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [micStatus, setMicStatus] = useState<string>(
+    'Tekan "Rekam Suara (Mic)" untuk mulai berbicara, lalu tekan "Selesai Rekam" untuk meninjau hasil sebelum dikirim.',
+  );
+
+  // Single persistent warm recorder per modal session (<10ms instant mic start on every turn!)
+  const recorderRef = useRef<UniversalMicRecorder | null>(null);
+  const timerRef = useRef<number | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const prefetchedStationRef = useRef<string | null>(null);
+  const stoppingRef = useRef(false);
+
+  const npcGender = resolveNpcGender(npc);
+  const npcGenderLabel = npcGender === 'male' ? 'Laki-laki' : 'Perempuan';
+  const isPatient = isPatientNpc(npc);
+  const nameConfirmed = hasDisclosedPatientName(station, runtime.transcript);
+  const displayNpcName = isPatient && !nameConfirmed ? 'Pasien' : npc?.name || 'Pasien';
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [runtime.transcript.length]);
+  }, [runtime.transcript.length, isNpcThinking, isTranscribing, isRecording, livePreview, pendingUserText, recordedDraft]);
 
+  // Silently pre-warm & pre-decode TTS cache for common consultation answers so NPC replies speak in <5ms!
+  // Patient NEVER opens the conversation — participant always initiates first.
+  useEffect(() => {
+    if (!npc || muted) return;
+    const key = `${station.id}:${npc.name}:${npcGender}`;
+    if (prefetchedStationRef.current === key) return;
+    prefetchedStationRef.current = key;
+    const lines = getStationPrefetchLines(station);
+    lines.forEach((line, idx) => {
+      if (idx < 4) {
+        prefetchSpeech(line, npcGender);
+      } else {
+        window.setTimeout(() => {
+          prefetchSpeech(line, npcGender);
+        }, (idx - 3) * 60);
+      }
+    });
+  }, [station, npc, npcGender, muted]);
+
+  // Clean up warm mic hardware tracks on modal close; preserve active proctor announcements!
   useEffect(() => {
     return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
+      if (timerRef.current) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
       }
+      recorderRef.current?.dispose();
+      recorderRef.current = null;
+      stopNpcSpeechOnly();
       onSpeakingChange(false);
     };
   }, [onSpeakingChange]);
 
-  if (!npc) return null;
+  const speakNpcLine = useCallback(
+    (line: string) => {
+      if (!line.trim()) return;
+      unlockAudioContext();
+      speakIndonesian(
+        line,
+        () => onSpeakingChange(true),
+        () => onSpeakingChange(false),
+        muted,
+        { profile: npcGender },
+      );
+    },
+    [muted, npcGender, onSpeakingChange],
+  );
 
-  const submitMessage = (text: string, prompt?: DialoguePrompt) => {
-    const clean = text.trim();
-    if (!clean) return;
-    const { npcReply } = onSendUtterance(clean, prompt);
-    setInputText('');
-    speakIndonesian(
-      npcReply,
-      () => onSpeakingChange(true),
-      () => onSpeakingChange(false),
-      muted,
-    );
-  };
-
-  const toggleMicrophone = () => {
-    if (isListening) {
+  const submitMessage = useCallback(
+    async (text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      unlockAudioContext();
+      setInputText('');
+      setLivePreview('');
+      setPendingUserText(clean);
+      setIsNpcThinking(true);
       try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
+        const { npcReply } = await onSendUtterance(clean);
+        setPendingUserText(null);
+        speakNpcLine(npcReply);
+      } finally {
+        setPendingUserText(null);
+        setIsNpcThinking(false);
       }
-      setIsListening(false);
-      setMicStatus('Mikrofon berhenti.');
+    },
+    [onSendUtterance, speakNpcLine],
+  );
+
+  const stopAndTranscribe = useCallback(async () => {
+    if (stoppingRef.current || !recorderRef.current) return;
+    stoppingRef.current = true;
+    unlockAudioContext();
+
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    setIsRecording(false);
+    setAudioLevel(0);
+    setSpeechDetected(false);
+    setIsTranscribing(true);
+    setMicStatus('Memproses suara Anda secara cepat...');
+
+    try {
+      const clip = await recorderRef.current.stop();
+      if (!clip || (clip.durationMs < 220 && !clip.liveTranscript)) {
+        setMicStatus('Rekaman terlalu singkat. Tekan "Rekam Suara", bicara dengan jelas, lalu jeda atau tekan "Selesai & Kirim".');
+        setIsTranscribing(false);
+        setLivePreview('');
+        return;
+      }
+
+      const transcript = await transcribeRecordedAudio(clip);
+      setIsTranscribing(false);
+      setLivePreview('');
+
+      if (!transcript) {
+        setMicStatus('Suara belum terdengar jelas. Dekatkan mikrofon lalu ulangi pertanyaan Anda.');
+        return;
+      }
+
+      // Hold transcribed recording for user confirmation (confirm & send, edit, or re-record)
+      setRecordedDraft(transcript);
+      setMicStatus('Hasil rekaman siap dikonfirmasi — periksa teks di bawah, ubah jika perlu, atau klik Rekam Ulang.');
+    } catch {
+      setIsTranscribing(false);
+      setLivePreview('');
+      setMicStatus('Kendala transkripsi suara. Silakan rekam ulang atau ketik pertanyaan di kolom bawah.');
+    } finally {
+      stoppingRef.current = false;
+    }
+  }, []);
+
+  const startRecording = async () => {
+    if (isRecording || isTranscribing || isNpcThinking) return;
+    if (!isMicSupported()) {
+      setMicStatus('Perangkat/browser ini tidak mengizinkan akses mikrofon. Anda dapat mengetik pertanyaan di kolom bawah.');
       return;
     }
 
-    const w = window as unknown as {
-      SpeechRecognition?: new () => BrowserSpeechRecognition;
-      webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
-    };
-    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    // Instant barge-in: immediately stop any playing NPC/proctor voice so mic captures cleanly without echo
+    unlockAudioContext();
+    stopSpeech();
+    onSpeakingChange(false);
+    setRecordedDraft(null);
 
-    if (!SpeechRec) {
-      setMicStatus('Browser tidak mendukung Web Speech STT. Gunakan input teks atau tombol pertanyaan cepat di bawah.');
-      return;
+    if (!recorderRef.current) {
+      recorderRef.current = new UniversalMicRecorder();
     }
 
     try {
-      const rec = new SpeechRec();
-      rec.lang = 'id-ID';
-      rec.interimResults = true;
-      rec.continuous = false;
-
-      rec.onresult = (event) => {
-        let finalStr = '';
-        for (let i = 0; i < event.results.length; i++) {
-          finalStr += event.results[i][0].transcript;
-        }
-        setInputText(finalStr);
-      };
-      rec.onerror = (err) => {
-        setIsListening(false);
-        setMicStatus(
-          err.error === 'not-allowed'
-            ? 'Izin mikrofon ditolak browser. Anda tetap bisa mengetik atau memakai tombol pertanyaan wawancara.'
-            : `Kendala mikrofon (${err.error}). Coba ulangi atau ketik pertanyaan.`,
-        );
-      };
-      rec.onend = () => {
-        setIsListening(false);
-      };
-
-      recognitionRef.current = rec;
-      rec.start();
-      setIsListening(true);
-      setMicStatus('Mendengarkan suara Anda (Bahasa Indonesia)... Tekan kirim setelah selesai bicara.');
-    } catch {
-      setIsListening(false);
-      setMicStatus('Tidak dapat mengaktifkan mikrofon. Gunakan input teks atau pertanyaan cepat.');
+      stoppingRef.current = false;
+      setLivePreview('');
+      setSpeechDetected(false);
+      setMicStatus('Mengaktifkan mikrofon responsif...');
+      await recorderRef.current.start({
+        onLevel: (level) => setAudioLevel(level),
+        onSpeechDetected: () => {
+          setSpeechDetected(true);
+          setMicStatus('Suara tertangkap jelas — klik "Selesai Rekam" setelah selesai berbicara untuk mengecek hasil.');
+        },
+        onLivePreview: (preview) => setLivePreview(preview),
+        autoStopOnSilence: false,
+      });
+      setIsRecording(true);
+      setRecordSeconds(0);
+      setMicStatus('Mikrofon aktif — silakan bicara sekarang, lalu klik "Selesai Rekam" saat selesai.');
+      timerRef.current = window.setInterval(() => {
+        setRecordSeconds((prev) => prev + 1);
+      }, 1000);
+    } catch (err) {
+      setIsRecording(false);
+      setAudioLevel(0);
+      setSpeechDetected(false);
+      const name = (err as { name?: string })?.name || '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setMicStatus('Izin mikrofon ditolak. Aktifkan izin mikrofon di pengaturan browser (Safari/Chrome), atau ketik pertanyaan.');
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setMicStatus('Mikrofon tidak terdeteksi di perangkat ini. Anda tetap dapat mengetik pertanyaan.');
+      } else {
+        setMicStatus('Gagal mengakses mikrofon. Pastikan tidak sedang dipakai aplikasi lain, lalu coba lagi.');
+      }
     }
   };
 
-  const unlockedCount = runtime.unlockedClueIds.length;
-  const totalClues = npc.hiddenClues.length;
+  const confirmAndSendRecordedDraft = async () => {
+    const clean = (recordedDraft || '').trim();
+    if (!clean || isNpcThinking) return;
+    setRecordedDraft(null);
+    setMicStatus(`Terkirim: "${clean}"`);
+    await submitMessage(clean);
+  };
+
+  const handleRerecordDraft = () => {
+    setRecordedDraft(null);
+    void startRecording();
+  };
+
+  const handleDiscardDraft = () => {
+    setRecordedDraft(null);
+    setMicStatus('Hasil rekaman dibatalkan. Tekan "Rekam Suara (Mic)" untuk merekam ulang.');
+  };
+
+  const cancelRecording = () => {
+    stoppingRef.current = false;
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    recorderRef.current?.cancel();
+    setIsRecording(false);
+    setAudioLevel(0);
+    setSpeechDetected(false);
+    setLivePreview('');
+    setRecordSeconds(0);
+    setMicStatus('Rekaman dibatalkan. Mikrofon tetap siap digunakan kapan saja.');
+  };
+
+  if (!npc) return null;
+
+  const userTurnCount = runtime.transcript.filter((t) => t.speaker === 'peserta').length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
-      <div className="w-full max-w-4xl max-h-[86vh] bg-white rounded-xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900">
-              Wawancara & Dialog Interaktif — {npc.name}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1c2836]/80 p-3 sm:p-4">
+      <div className="w-full max-w-3xl max-h-[90vh] sim-console rounded-md flex flex-col overflow-hidden">
+        {/* Console Header */}
+        <div className="flex items-center justify-between gap-3 px-5 py-3.5 bg-[#233142] text-[#fbf0d4] border-b-4 border-[#e6c3cd] shrink-0">
+          <div className="min-w-0">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-[0.14em] text-[#ffe0ea]">
+              TEMAN FARMASI · KONSOL WAWANCARA OSCE STATION {station.stationNumber}
+            </div>
+            <h2 className="text-base sm:text-lg font-bold text-white truncate mt-0.5">
+              Konsultasi Klinis — {displayNpcName}
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {npc.roleLabel} · Clue Terungkap: {unlockedCount}/{totalClues} · Mikrofon STT Bahasa Indonesia
+            <p className="text-xs text-[#e2e8f0] mt-0.5 font-mono tabular-nums">
+              {isPatient && !nameConfirmed ? 'Pasien Menunggu Sapaan Peserta' : npc.roleLabel} · Suara {npcGenderLabel} · Pertanyaan Diajukan: {userTurnCount}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={onToggleMute}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100"
+              className={`sim-btn px-3 py-1.5 text-xs ${muted ? '' : 'sim-btn-blush'}`}
             >
-              {muted ? <VolumeX className="w-4 h-4 text-slate-500" /> : <Volume2 className="w-4 h-4 text-teal-700" />}
-              {muted ? 'Suara NPC Mati' : 'Suara NPC Aktif'}
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              <span className="hidden sm:inline">{muted ? 'Suara NPC Mati' : 'Suara NPC Aktif'}</span>
             </button>
             <button
+              type="button"
               onClick={onClose}
               aria-label="Tutup dialog NPC"
-              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70"
+              className="sim-btn px-2.5 py-1.5 text-xs"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Body */}
         <div className="flex-1 min-h-0 flex flex-col md:flex-row">
-          {/* Left: Transcript & Mic */}
+          {/* Left: Transcript & High-Speed Universal Mic */}
           <div className="flex-1 flex flex-col min-h-0">
-            <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-slate-50/50">
-              {/* Greeting bubble */}
-              <div className="flex justify-start">
-                <div className="max-w-[85%] rounded-xl px-4 py-3 bg-white border border-slate-200 text-sm text-slate-800">
-                  <div className="text-[11px] font-semibold text-teal-700 mb-1">{npc.name}</div>
-                  {npc.greeting}
+            <div className="flex-1 min-h-[210px] sm:min-h-[240px] overflow-y-auto overscroll-contain p-4 sm:p-5 flex flex-col space-y-3 bg-[#f7eed8]">
+              {runtime.transcript.length === 0 && !pendingUserText && !isRecording && !isTranscribing && (
+                <div className="flex-1 flex flex-col items-center justify-center text-center py-6 select-none">
+                  <img
+                    src="/assets/aistudio/chat_icon_nobg.png"
+                    alt="Ikon obrolan"
+                    className="w-16 h-16 sm:w-20 sm:h-20 object-contain opacity-75 mb-3 pointer-events-none"
+                  />
+                  <p className="text-sm font-semibold text-[#465e78]">
+                    Obrolan akan ditampilkan disini
+                  </p>
                 </div>
-              </div>
+              )}
 
               {runtime.transcript.map((item, idx) => (
                 <div key={idx} className={`flex ${item.speaker === 'peserta' ? 'justify-end' : 'justify-start'}`}>
                   <div
-                    className={`max-w-[85%] rounded-xl px-4 py-3 text-sm ${
+                    className={`max-w-[88%] rounded px-4 py-3 text-sm shadow-sm ${
                       item.speaker === 'peserta'
-                        ? 'bg-teal-700 text-white'
-                        : 'bg-white border border-slate-200 text-slate-800'
+                        ? 'bg-[#2a3f54] text-white border-2 border-[#182433]'
+                        : 'bg-[#fffdf7] border-2 border-[#6d86a1]/55 text-[#162332]'
                     }`}
                   >
                     <div
-                      className={`text-[11px] font-semibold mb-1 ${
-                        item.speaker === 'peserta' ? 'text-teal-100' : 'text-teal-700'
+                      className={`flex items-center justify-between gap-3 text-[11px] font-mono font-bold mb-1 pb-1 border-b ${
+                        item.speaker === 'peserta'
+                          ? 'text-[#ffe0ea] border-white/20'
+                          : 'text-[#334b63] border-[#6d86a1]/20'
                       }`}
                     >
-                      {item.speaker === 'peserta' ? 'Anda (Apoteker)' : npc.name} · {item.time}
+                      <span>
+                        {item.speaker === 'peserta' ? 'APOTEKER (ANDA)' : displayNpcName.toUpperCase()} · {item.time}
+                      </span>
+                      {item.speaker === 'npc' && (
+                        <button
+                          type="button"
+                          onClick={() => speakNpcLine(item.text)}
+                          title="Putar ulang suara NPC"
+                          className="sim-btn px-2 py-0.5 text-[10px]"
+                        >
+                          <Volume2 className="w-3 h-3" /> Putar
+                        </button>
+                      )}
                     </div>
-                    <div>{item.text}</div>
-                    {item.clueUnlocked && (
-                      <div className="mt-2 pt-2 border-t border-teal-200/60 text-xs font-medium text-emerald-700 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        Clue Tersembunyi Terbuka: {item.clueUnlocked}
-                      </div>
-                    )}
+                    <div className="leading-relaxed">{item.text}</div>
                   </div>
                 </div>
               ))}
+
+              {/* Real-time interactive typed transcript while pharmacist speaks into mic */}
+              {(isRecording || (isTranscribing && livePreview)) && (
+                <div className="flex justify-end">
+                  <div className="max-w-[88%] rounded px-4 py-3 text-sm bg-[#2a3f54] text-white border-2 border-[#e6c3cd] shadow-md">
+                    <div className="flex items-center justify-between gap-3 text-[10px] font-mono font-bold uppercase text-[#ffe0ea] mb-1 pb-1 border-b border-white/20">
+                      <span className="flex items-center gap-1.5">
+                        <Mic className="w-3 h-3 text-[#ffe0ea]" />
+                        {isRecording ? 'APOTEKER (ANDA) · MENGETIK LANGSUNG DARI MIC' : 'APOTEKER (ANDA) · MEMFINALISASI TRANSKRIP'}
+                      </span>
+                      {isRecording && (
+                        <span className="tabular-nums">00:{String(recordSeconds).padStart(2, '0')}</span>
+                      )}
+                    </div>
+                    <div className="leading-relaxed">
+                      {livePreview ? (
+                        <>
+                          <span>{livePreview}</span>
+                          {isRecording && (
+                            <span
+                              aria-hidden="true"
+                              className="inline-block w-1.5 h-4 ml-1 align-middle bg-[#ffe0ea] animate-pulse"
+                            />
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-[#d6e0ea] italic">
+                          {speechDetected
+                            ? 'Suara terdeteksi — mengubah ucapan menjadi teks secara langsung...'
+                            : 'Silakan mulai berbicara, ucapan Anda akan tertulis langsung di sini...'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Keep pharmacist's just-spoken/typed question visible immediately while NPC prepares reply */}
+              {pendingUserText && (
+                <div className="flex justify-end">
+                  <div className="max-w-[88%] rounded px-4 py-3 text-sm bg-[#2a3f54] text-white border-2 border-[#182433] shadow-sm">
+                    <div className="text-[11px] font-mono font-bold text-[#ffe0ea] mb-1 pb-1 border-b border-white/20">
+                      APOTEKER (ANDA) · TERKIRIM
+                    </div>
+                    <div className="leading-relaxed">{pendingUserText}</div>
+                  </div>
+                </div>
+              )}
+
+              {(isTranscribing || isNpcThinking) && (
+                <div className="flex justify-start">
+                  <div className="rounded border-2 border-[#6d86a1]/55 bg-[#fffdf7] px-4 py-2.5 text-xs font-mono font-semibold text-[#233142] flex items-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#233142]" />
+                    {isTranscribing
+                      ? 'Mengonversi suara Anda menjadi teks...'
+                      : `${displayNpcName} sedang menanggapi...`}
+                  </div>
+                </div>
+              )}
               <div ref={chatEndRef} />
             </div>
 
-            {/* Quick Interview Prompts */}
-            <div className="px-5 py-3 border-t border-slate-200 bg-white">
-              <div className="text-[11px] font-medium text-slate-500 mb-2">
-                Pertanyaan Wawancara Cepat (atau ucapkan langsung via Mikrofon):
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {npc.quickPrompts.map((qp) => (
-                  <button
-                    key={qp.id}
-                    onClick={() => submitMessage(qp.utterance, qp)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:border-teal-600 hover:text-teal-800 hover:bg-teal-50/50 transition-colors text-left"
-                  >
-                    {qp.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            {/* Universal High-Speed Mic Console + Recording Confirmation + Text Input */}
+            <div className="p-4 border-t-2 border-[#536b84]/45 bg-[#f2e5c8] space-y-2.5">
+              {/* Recording Result Confirmation Box (Review / Edit / Re-record / Confirm & Send) */}
+              {recordedDraft !== null && !isRecording && !isTranscribing && (
+                <div className="rounded-md border-2 border-[#233142] bg-[#fffdf7] p-3.5 shadow-md space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#233142]">
+                        Konfirmasi Hasil Rekaman Suara
+                      </div>
+                      <div className="text-xs text-[#465e78] mt-0.5">
+                        Periksa hasil rekaman di bawah — apakah sudah benar, perlu diubah, atau ingin rekam ulang?
+                      </div>
+                    </div>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={recordedDraft}
+                    onChange={(e) => setRecordedDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void confirmAndSendRecordedDraft();
+                      }
+                    }}
+                    placeholder="Periksa atau edit teks hasil rekaman Anda di sini..."
+                    className="w-full px-3 py-2 text-sm rounded sim-inset text-[#162332] focus:outline-none focus:border-[#233142] resize-none"
+                  />
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={handleDiscardDraft}
+                      disabled={isNpcThinking}
+                      className="sim-btn px-3 py-1.5 text-xs"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRerecordDraft}
+                      disabled={isNpcThinking}
+                      className="sim-btn sim-btn-primary px-3.5 py-1.5 text-xs"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-[#ffe0ea]" />
+                      Rekam Ulang
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void confirmAndSendRecordedDraft()}
+                      disabled={!recordedDraft.trim() || isNpcThinking}
+                      className="sim-btn sim-btn-accent px-4 py-1.5 text-xs"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Sudah Benar &amp; Kirim
+                    </button>
+                  </div>
+                </div>
+              )}
 
-            {/* Mic + Text Input Bar */}
-            <div className="p-4 border-t border-slate-200 bg-slate-50">
-              {micStatus && <div className="text-xs text-slate-600 mb-2">{micStatus}</div>}
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={toggleMicrophone}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    isListening
-                      ? 'bg-rose-600 text-white hover:bg-rose-700'
-                      : 'bg-slate-900 text-white hover:bg-slate-800'
-                  }`}
-                >
-                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                  {isListening ? 'Berhenti' : 'Bicara Mic'}
-                </button>
+              {/* Status & Live VU Audio Meter (Auto-Kirim toggle removed) */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-[#162332] leading-snug">{micStatus}</div>
+                {isRecording && (
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span
+                      className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${
+                        speechDetected
+                          ? 'bg-emerald-100 text-emerald-900 border-emerald-700/40'
+                          : 'bg-rose-100 text-rose-900 border-rose-700/40'
+                      }`}
+                    >
+                      {speechDetected ? 'SUARA JELAS' : 'MENDENGARKAN'} 00:{String(recordSeconds).padStart(2, '0')}
+                    </span>
+                    <div className="w-24 h-2.5 bg-[#162332]/20 border border-[#162332]/40 rounded-sm overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-75 ${
+                          speechDetected ? 'bg-emerald-700' : 'bg-rose-700'
+                        }`}
+                        style={{ width: `${Math.max(10, Math.round(audioLevel * 100))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                {!isRecording ? (
+                  <button
+                    type="button"
+                    onClick={startRecording}
+                    disabled={isTranscribing || isNpcThinking}
+                    className="sim-btn sim-btn-primary px-4 py-2.5 text-xs sm:text-sm whitespace-nowrap shrink-0"
+                  >
+                    <Mic className="w-4 h-4 text-[#ffe0ea]" />
+                    Rekam Suara (Mic)
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void stopAndTranscribe()}
+                      className="sim-btn sim-btn-danger px-4 py-2.5 text-xs sm:text-sm whitespace-nowrap shrink-0"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                      Selesai Rekam
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cancelRecording}
+                      className="sim-btn px-3 py-2.5 text-xs whitespace-nowrap shrink-0"
+                    >
+                      Batal
+                    </button>
+                  </>
+                )}
+
                 <input
                   type="text"
-                  value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') submitMessage(inputText);
+                  value={isRecording ? livePreview : inputText}
+                  readOnly={isRecording}
+                  disabled={isTranscribing || isNpcThinking}
+                  onChange={(e) => {
+                    if (!isRecording) setInputText(e.target.value);
                   }}
-                  placeholder="Tanyakan gejala, alergi, kehamilan, obat rutin, atau sampaikan rekomendasi..."
-                  className="flex-1 px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !isRecording) {
+                      e.preventDefault();
+                      void submitMessage(inputText);
+                    }
+                  }}
+                  placeholder={
+                    isRecording
+                      ? 'Mengetik otomatis dari suara mikrofon Anda...'
+                      : 'Atau ketik pertanyaan anamnesis langsung kepada pasien...'
+                  }
+                  className={`flex-1 min-w-[180px] px-3.5 py-2.5 text-sm rounded sim-inset text-[#162332] focus:outline-none focus:border-[#233142] ${
+                    isRecording ? 'border-[#825665] bg-[#fff9fb] font-medium' : ''
+                  }`}
                 />
+
                 <button
-                  onClick={() => submitMessage(inputText)}
-                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+                  type="button"
+                  disabled={!inputText.trim() || isRecording || isTranscribing || isNpcThinking}
+                  onClick={() => void submitMessage(inputText)}
+                  className="sim-btn sim-btn-accent px-4 py-2.5 text-xs sm:text-sm whitespace-nowrap shrink-0"
                 >
                   <Send className="w-4 h-4" />
                   Kirim
                 </button>
               </div>
-            </div>
-          </div>
-
-          {/* Right: Hidden Clues Tracker */}
-          <div className="w-full md:w-72 border-t md:border-t-0 md:border-l border-slate-200 bg-slate-50 p-5 overflow-y-auto shrink-0">
-            <h3 className="text-sm font-semibold text-slate-900 mb-1">Clue Tersembunyi NPC</h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Sesuai panduan OSCE, informasi krusial baru muncul jika Anda menanyakan poin kuncinya.
-            </p>
-            <div className="space-y-3">
-              {npc.hiddenClues.map((clue) => {
-                const unlocked = runtime.unlockedClueIds.includes(clue.id);
-                return (
-                  <div
-                    key={clue.id}
-                    className={`p-3 rounded-lg border text-xs ${
-                      unlocked
-                        ? 'bg-emerald-50/70 border-emerald-200 text-slate-800'
-                        : 'bg-white border-slate-200 text-slate-500'
-                    }`}
+              {hasGatheredInfo && (
+                <div className="pt-2.5 border-t border-[#536b84]/30 flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="sim-btn sim-btn-primary px-3.5 py-2 text-xs"
                   >
-                    <div className="flex items-center gap-1.5 font-semibold">
-                      {unlocked ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      ) : (
-                        <HelpCircle className="w-4 h-4 text-slate-400 shrink-0" />
-                      )}
-                      <span>{unlocked ? clue.label : 'Informasi Belum Digali'}</span>
-                    </div>
-                    <p className="mt-1.5 leading-relaxed">
-                      {unlocked
-                        ? clue.detail
-                        : 'Gali melalui wawancara (misal: riwayat obat lain, alergi, kondisi hamil/menyusui, atau tanda bahaya).'}
-                    </p>
-                  </div>
-                );
-              })}
+                    Kembali ke Ruang 3D (Pilih / Resepkan Obat)
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                  {onProceedToWorksheet && (
+                    <button
+                      type="button"
+                      onClick={onProceedToWorksheet}
+                      className="sim-btn sim-btn-accent px-3.5 py-2 text-xs"
+                    >
+                      <ClipboardEdit className="w-3.5 h-3.5" />
+                      Lanjut Isi Worksheet
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

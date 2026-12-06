@@ -1,18 +1,123 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Hand, MessageCircle, Search } from 'lucide-react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { VirtualAnalogStick } from '../components/VirtualAnalogStick';
 import { PhaseType, StationConfig } from '../types/osce';
+import { useDeviceProfile, detectDeviceProfile } from '../utils/device';
 import { getFloorSurfaceForTemplate, playFootstep, unlockAudioContext } from '../utils/sound';
 import { buildStationRoom, BuiltRoom, ColliderBox, InteractiveMeta } from './builders';
+import { buildCorridorScene, getCorridorMinZ, getCorridorStationPose } from './corridorBuilder';
 
 export type CameraPreset = 'door' | 'overview' | 'desk' | 'equipment' | 'npc';
 
+type InteractionCursorKind = 'inspect' | 'interact' | 'talk';
+
+function buildSvgCursor(svg: string, hotX: number, hotY: number, fallback: string): string {
+  return `url("data:image/svg+xml,${encodeURIComponent(svg.trim())}") ${hotX} ${hotY}, ${fallback}`;
+}
+
+// Crisp 32x32 magnifying-lens cursor for inspectable clinical objects (obat, kertas soal, referensi, alat)
+const INSPECT_LENS_CURSOR = buildSvgCursor(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+    <line x1="20.2" y1="20.2" x2="28.5" y2="28.5" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+    <circle cx="13" cy="13" r="10.2" fill="#ffffff"/>
+    <circle cx="13" cy="13" r="8.6" fill="#e6c3cd" fill-opacity="0.34" stroke="#13202e" stroke-width="2.4"/>
+    <path d="M8.4 10.2 A5.8 5.8 0 0 1 13.6 7.4" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" opacity="0.92"/>
+    <line x1="13" y1="9.6" x2="13" y2="16.4" stroke="#13202e" stroke-width="1.6" stroke-linecap="round"/>
+    <line x1="9.6" y1="13" x2="16.4" y2="13" stroke="#13202e" stroke-width="1.6" stroke-linecap="round"/>
+    <line x1="20.2" y1="20.2" x2="28" y2="28" stroke="#13202e" stroke-width="3.4" stroke-linecap="round"/>
+    <line x1="22.8" y1="22.8" x2="27.2" y2="27.2" stroke="#e6c3cd" stroke-width="1.4" stroke-linecap="round"/>
+  </svg>`,
+  13,
+  13,
+  'zoom-in',
+);
+
+// Crisp 32x32 tactile interaction target cursor for actionable clinical stations (APD, wastafel, worksheet, pintu, limbah)
+const INTERACT_ACTION_CURSOR = buildSvgCursor(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+    <circle cx="16" cy="16" r="11.5" fill="#ffffff" fill-opacity="0.92"/>
+    <circle cx="16" cy="16" r="9.5" fill="#13202e" fill-opacity="0.88" stroke="#e6c3cd" stroke-width="2.2"/>
+    <line x1="16" y1="2.5" x2="16" y2="7.5" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="16" y1="24.5" x2="16" y2="29.5" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="2.5" y1="16" x2="7.5" y2="16" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="24.5" y1="16" x2="29.5" y2="16" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="16" y1="3" x2="16" y2="7.5" stroke="#13202e" stroke-width="1.8" stroke-linecap="round"/>
+    <line x1="16" y1="24.5" x2="16" y2="29" stroke="#13202e" stroke-width="1.8" stroke-linecap="round"/>
+    <line x1="3" y1="16" x2="7.5" y2="16" stroke="#13202e" stroke-width="1.8" stroke-linecap="round"/>
+    <line x1="24.5" y1="16" x2="29" y2="16" stroke="#13202e" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="16" cy="16" r="3.2" fill="#e6c3cd"/>
+    <circle cx="16" cy="16" r="1.2" fill="#13202e"/>
+  </svg>`,
+  16,
+  16,
+  'pointer',
+);
+
+// Crisp 32x32 dialogue bubble cursor for interactive NPCs (pasien / penguji)
+const TALK_INTERACT_CURSOR = buildSvgCursor(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+    <path d="M5 14.5 C5 8.5 9.8 4.5 16 4.5 C22.2 4.5 27 8.5 27 14.5 C27 20.3 22.2 24.3 16 24.3 C14.3 24.3 12.7 24 11.2 23.4 L6.2 26.8 L7.5 21.3 C5.9 19.5 5 17.2 5 14.5 Z" fill="#13202e" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>
+    <path d="M6.4 14.5 C6.4 9.3 10.6 5.9 16 5.9 C21.4 5.9 25.6 9.3 25.6 14.5 C25.6 19.5 21.4 22.9 16 22.9 C14.4 22.9 12.8 22.6 11.4 22 L7.8 24.5 L8.8 20.6 C7.3 19 6.4 16.9 6.4 14.5 Z" fill="none" stroke="#e6c3cd" stroke-width="1.4" stroke-linejoin="round"/>
+    <circle cx="11.6" cy="14.5" r="1.65" fill="#e6c3cd"/>
+    <circle cx="16" cy="14.5" r="1.65" fill="#ffffff"/>
+    <circle cx="20.4" cy="14.5" r="1.65" fill="#e6c3cd"/>
+  </svg>`,
+  16,
+  15,
+  'pointer',
+);
+
+function getInteractionCursorKind(actionType: InteractiveMeta['actionType']): InteractionCursorKind {
+  switch (actionType) {
+    case 'drug':
+    case 'door_paper':
+    case 'reference':
+    case 'equipment':
+    case 'rest_board':
+      return 'inspect';
+    case 'npc':
+    case 'examiner':
+      return 'talk';
+    case 'apd':
+    case 'wash_hands':
+    case 'worksheet':
+    case 'waste_bin':
+    case 'corridor_door':
+    default:
+      return 'interact';
+  }
+}
+
+function getCursorForInteractive(actionType: InteractiveMeta['actionType']): string {
+  const kind = getInteractionCursorKind(actionType);
+  if (kind === 'inspect') return INSPECT_LENS_CURSOR;
+  if (kind === 'talk') return TALK_INTERACT_CURSOR;
+  return INTERACT_ACTION_CURSOR;
+}
+
+function getInteractionHintText(actionType: InteractiveMeta['actionType']): string {
+  const kind = getInteractionCursorKind(actionType);
+  if (kind === 'inspect') return 'Klik untuk inspeksi';
+  if (kind === 'talk') return 'Klik untuk berbicara';
+  return 'Klik untuk interaksi';
+}
+
 interface OsceSceneCanvasProps {
+  sceneMode: 'corridor' | 'station';
   station: StationConfig;
+  corridorStations: StationConfig[];
+  activeStationIndex: number;
+  completedStationIds: string[];
+  corridorWalkTrigger?: number;
   phase: PhaseType;
   cameraPreset: CameraPreset;
   presetTrigger: number;
   entryTrigger: number;
+  isEnteringRoom?: boolean;
+  movementLocked?: boolean;
+  dockCollapsed?: boolean;
   npcSpeaking: boolean;
   modalOpen: boolean;
   muted: boolean;
@@ -77,7 +182,14 @@ function isPositionBlocked(
   z: number,
   colliders: ColliderBox[],
   currentPhase: PhaseType,
+  mode: 'corridor' | 'station',
+  corridorCount: number,
 ): boolean {
+  if (mode === 'corridor') {
+    const minZ = getCorridorMinZ(corridorCount);
+    return x < -1.78 || x > 1.78 || z < minZ || z > 3.15;
+  }
+
   // Phase 1: closed door — player can walk in the OSCE corridor outside the door
   if (currentPhase === 'phase1_read') {
     return x < -2.6 || x > 2.6 || z < 4.18 || z > 6.15;
@@ -114,11 +226,19 @@ const _mouse = new THREE.Vector2();
 const _centerNdc = new THREE.Vector2(0, 0);
 
 export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
+  sceneMode,
   station,
+  corridorStations,
+  activeStationIndex,
+  completedStationIds,
+  corridorWalkTrigger = 0,
   phase,
   cameraPreset,
   presetTrigger,
   entryTrigger,
+  isEnteringRoom = false,
+  movementLocked = false,
+  dockCollapsed = false,
   npcSpeaking,
   modalOpen,
   muted,
@@ -128,11 +248,22 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
   onPointerLockChange,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const [hoverInfo, setHoverInfo] = useState<{ label: string; subtitle: string; x: number; y: number } | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<{
+    label: string;
+    subtitle: string;
+    actionType: InteractiveMeta['actionType'];
+    x: number;
+    y: number;
+  } | null>(null);
   const [aimTarget, setAimTarget] = useState<InteractiveMeta | null>(null);
   const [isPointerLocked, setIsPointerLocked] = useState(false);
   const [isWalking, setIsWalking] = useState(false);
   const [webglError, setWebglError] = useState(false);
+  const device = useDeviceProfile();
+  const isMobileOrTablet = device.isMobileOrTablet;
+
+  // Zero-re-render analog stick vector ref read directly by the 60fps Three.js loop
+  const analogInputRef = useRef<{ x: number; y: number; mag: number }>({ x: 0, y: 0, mag: 0 });
 
   // Refs synced from React props into stable WebGL loop
   const onSelectRef = useRef(onSelectObject);
@@ -141,6 +272,14 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
   onEntryCompleteRef.current = onEntryComplete;
   const onLockChangeRef = useRef(onPointerLockChange);
   onLockChangeRef.current = onPointerLockChange;
+  const sceneModeRef = useRef(sceneMode);
+  sceneModeRef.current = sceneMode;
+  const corridorStationsRef = useRef(corridorStations);
+  corridorStationsRef.current = corridorStations;
+  const activeStationIdxRef = useRef(activeStationIndex);
+  activeStationIdxRef.current = activeStationIndex;
+  const completedIdsRef = useRef(completedStationIds);
+  completedIdsRef.current = completedStationIds;
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const speakingRef = useRef(npcSpeaking);
@@ -151,26 +290,44 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
   modalOpenRef.current = modalOpen;
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
+  const movementLockedRef = useRef(movementLocked);
+  movementLockedRef.current = movementLocked;
   const presetRef = useRef(cameraPreset);
   presetRef.current = cameraPreset;
 
   const sceneApiRef = useRef<{
     loadStation: (st: StationConfig, initialPreset: CameraPreset) => void;
+    loadCorridor: (stations: StationConfig[], activeIdx: number, completedIds: string[]) => void;
+    walkToCorridorStation: (idx: number) => void;
     setPreset: (preset: CameraPreset) => void;
     startDoorEntry: () => void;
     clearKeys: () => void;
+    clearHover: () => void;
     requestLock: () => void;
   } | null>(null);
+
+  const handleAnalogChange = useCallback((x: number, y: number, mag: number) => {
+    analogInputRef.current.x = x;
+    analogInputRef.current.y = y;
+    analogInputRef.current.mag = mag;
+  }, []);
+
+  const handleAnalogStart = useCallback(() => {
+    if (!mutedRef.current) unlockAudioContext();
+  }, []);
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    // Software WebGL guard (probe renderer string, never UA)
+    const initDevice = detectDeviceProfile();
+    const isIOSDevice = initDevice.isIOS;
+
+    // Software WebGL guard (probe renderer string, never UA; supports both WebGL2 & WebGL1 fallback for Safari/iOS)
     const isSoftwareGl = (() => {
       try {
         const probeCanvas = document.createElement('canvas');
-        const gl = probeCanvas.getContext('webgl2');
+        const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
         if (!gl) return true;
         const ext = gl.getExtension('WEBGL_debug_renderer_info');
         const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
@@ -186,7 +343,9 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: !isSoftwareGl,
-        powerPreference: 'high-performance',
+        powerPreference: isIOSDevice ? 'default' : 'high-performance',
+        alpha: false,
+        preserveDrawingBuffer: false,
       });
     } catch {
       setWebglError(true);
@@ -195,11 +354,24 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.toneMappingExposure = 1.02;
+    // Cap pixelRatio on iOS to 1.5 to prevent WebGL GPU memory crashes on 3x Retina displays
+    const maxDpr = isIOSDevice ? 1.5 : 2;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+
+    const getViewportSize = () => {
+      const w = container.clientWidth || window.visualViewport?.width || window.innerWidth;
+      const h = Math.max(1, container.clientHeight || window.visualViewport?.height || window.innerHeight);
+      return { w, h };
+    };
+    const initSize = getViewportSize();
+    renderer.setSize(initSize.w, initSize.h);
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -208,46 +380,54 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
       e.preventDefault();
       setWebglError(true);
     };
+    const handleContextRestored = () => {
+      setWebglError(false);
+    };
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xdde6ee);
-    scene.fog = new THREE.FogExp2(0xdde6ee, 0.028);
+    scene.background = new THREE.Color(0xe8ecf0);
+    scene.fog = new THREE.FogExp2(0xe8ecf0, 0.01);
 
-    // Mandatory studio environment map via RoomEnvironment on every device
+    // Architectural PBR studio environment reflections via RoomEnvironment
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
+    scene.environmentIntensity = 0.62;
     pmrem.dispose();
 
-    // First-Person Perspective Camera (YXZ Euler for natural FPS Yaw/Pitch)
+    // First-Person Perspective Camera with adaptive 3-tier FOV for Portrait Phone / Portrait iPad / Landscape & Desktop
+    const initAspect = initSize.w / initSize.h;
     const camera = new THREE.PerspectiveCamera(
-      62,
-      (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight),
+      initAspect < 0.75 ? 74 : initAspect < 1.0 ? 68 : 62,
+      initAspect,
       0.08,
-      50,
+      65,
     );
     camera.rotation.order = 'YXZ';
 
-    // 3-Point Warm/Cool Studio Clinical Lighting Rig
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0xb8c5d0, 0.85);
+    // Realistic Clinical Architectural Daylight Lighting Rig (natural overhead sun/LED key + cool window bounce + soft hemisphere ambient)
+    const hemiLight = new THREE.HemisphereLight(0xf9fafb, 0x8b95a2, 0.88);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.25);
-    keyLight.position.set(2.4, 4.6, 2.8);
+    const keyLight = new THREE.DirectionalLight(0xfffaf2, 1.28);
+    keyLight.position.set(2.8, 5.2, 3.0);
     keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.set(1024, 1024);
+    const shadowRes = isIOSDevice || initDevice.isPhone ? 1024 : 2048;
+    keyLight.shadow.mapSize.set(shadowRes, shadowRes);
     keyLight.shadow.camera.left = -5.5;
     keyLight.shadow.camera.right = 5.5;
     keyLight.shadow.camera.top = 5.5;
     keyLight.shadow.camera.bottom = -5.5;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.02;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.025;
+    keyLight.shadow.radius = 2.5;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xe0f2fe, 0.45);
-    rimLight.position.set(-3.2, 2.8, -3.5);
-    scene.add(rimLight);
+    const windowFillLight = new THREE.DirectionalLight(0xd9e8f6, 0.46);
+    windowFillLight.position.set(-3.6, 2.9, -3.2);
+    scene.add(windowFillLight);
 
     // Active Room Container
     let currentRoom: BuiltRoom | null = null;
@@ -271,11 +451,48 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
       currentRoom = null;
     };
 
+    const loadCorridor = (stationsList: StationConfig[], activeIdx: number, completedIds: string[]) => {
+      clearHoverState();
+      disposeCurrentRoom();
+      currentRoom = buildCorridorScene(stationsList, activeIdx, completedIds, maxAniso);
+      scene.add(currentRoom.root);
+
+      entryAnim.active = false;
+      glideActive = false;
+      velX = 0;
+      velZ = 0;
+
+      const clampedIdx = Math.max(0, Math.min(Math.max(0, stationsList.length - 1), activeIdx));
+      // Always spawn in the center of the corridor facing straight down the corridor (yaw = 0)
+      let spawnX = 0;
+      let spawnZ = 2.85;
+      if (clampedIdx > 0) {
+        const prevPose = getCorridorStationPose(clampedIdx - 1);
+        spawnX = 0;
+        spawnZ = Math.min(2.6, prevPose.z + 0.75);
+      }
+      const lookX = 0;
+      const lookZ = spawnZ - 16;
+
+      const startAngles = computeYawPitch(spawnX, EYE_HEIGHT, spawnZ, lookX, 1.5, lookZ);
+      playerX = spawnX;
+      playerZ = spawnZ;
+      yaw = startAngles.yaw;
+      pitch = startAngles.pitch;
+      camera.position.set(playerX, EYE_HEIGHT, playerZ);
+      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+
+      if (!isSoftwareGl) {
+        renderer.compile(scene, camera);
+      }
+    };
+
     const loadStation = (st: StationConfig, initialPreset: CameraPreset) => {
+      clearHoverState();
       disposeCurrentRoom();
       currentRoom = buildStationRoom(st, maxAniso);
-      // Rest station starts inside with door open; exam stations start outside with door closed
-      currentRoom.doorPivot.rotation.y = st.isRestStation ? Math.PI * 0.58 : 0;
+      // Every station (including Station 5) starts outside the closed door until participant clicks door paper
+      currentRoom.doorPivot.rotation.y = initialPreset === 'door' ? 0 : Math.PI * 0.58;
       currentRoom.doorHandlePivot.rotation.z = 0;
       scene.add(currentRoom.root);
 
@@ -373,26 +590,52 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
     };
 
     const requestLock = () => {
-      if (modalOpenRef.current) return;
+      if (modalOpenRef.current || initDevice.isIOS) return;
       try {
         if (document.pointerLockElement === renderer.domElement) {
           document.exitPointerLock?.();
-        } else {
-          renderer.domElement.requestPointerLock?.();
+        } else if (typeof renderer.domElement.requestPointerLock === 'function') {
+          const maybePromise = renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+          if (maybePromise && typeof maybePromise.catch === 'function') {
+            maybePromise.catch(() => {});
+          }
         }
       } catch {
-        // Pointer lock may be blocked in restricted contexts; drag-to-look remains active
+        // Pointer lock may be blocked on Safari/restricted contexts; drag-to-look remains active
       }
     };
 
-    sceneApiRef.current = { loadStation, setPreset, startDoorEntry, clearKeys, requestLock };
-    loadStation(stationRef.current, presetRef.current);
+    const walkToCorridorStation = (idx: number) => {
+      if (movementLockedRef.current) return;
+      entryAnim.active = false;
+      const pose = getCorridorStationPose(idx);
+      const destX = pose.standX;
+      const destZ = pose.z;
+      const angles = computeYawPitch(destX, EYE_HEIGHT, destZ, pose.doorX, 1.48, pose.z);
+      targetX = destX;
+      targetZ = destZ;
+      targetYaw = angles.yaw;
+      targetPitch = angles.pitch;
+      glideActive = true;
+    };
+
+    sceneApiRef.current = {
+      loadStation,
+      loadCorridor,
+      walkToCorridorStation,
+      setPreset,
+      startDoorEntry,
+      clearKeys,
+      clearHover: () => clearHoverState(),
+      requestLock,
+    };
 
     // =========================================================================
-    // RAYCASTING, HOVER HIGHLIGHT & AIM RETICLE
+    // RAYCASTING, HOVER HIGHLIGHT & CUSTOM INSPECT/INTERACT CURSOR
     // =========================================================================
     const raycaster = new THREE.Raycaster();
     let hoveredMesh: THREE.Mesh | null = null;
+    let hoveredInteractive: InteractiveMeta | null = null;
     let currentAimMeta: InteractiveMeta | null = null;
     let lastAimId: string | null = null;
     let lastAimCheckTime = 0;
@@ -414,15 +657,29 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
           if (!prevEmissiveHex.has(mesh)) {
             prevEmissiveHex.set(mesh, mat.emissive.getHex());
           }
-          mat.emissive.setHex(0x0f766e);
+          mat.emissive.setHex(0x6d86a1);
         }
       }
     };
 
+    function clearHoverState() {
+      highlightMesh(null);
+      prevEmissiveHex.clear();
+      hoveredInteractive = null;
+      renderer.domElement.style.cursor = 'grab';
+      setHoverInfo(null);
+    }
+
+    if (sceneModeRef.current === 'corridor') {
+      loadCorridor(corridorStationsRef.current, activeStationIdxRef.current, completedIdsRef.current);
+    } else {
+      loadStation(stationRef.current, presetRef.current);
+    }
+
     // =========================================================================
-    // INPUT LISTENERS (WASD + ARROW + E + DRAG-LOOK + POINTER LOCK)
+    // INPUT LISTENERS (WASD + ARROW + E + MULTI-TOUCH DRAG-LOOK + POINTER LOCK)
     // =========================================================================
-    let isDragging = false;
+    let lookPointerId: number | null = null;
     let dragStartX = 0;
     let dragStartY = 0;
     let lastDragX = 0;
@@ -472,7 +729,10 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
 
     const onWindowBlur = () => {
       clearKeys();
-      isDragging = false;
+      analogInputRef.current.x = 0;
+      analogInputRef.current.y = 0;
+      analogInputRef.current.mag = 0;
+      lookPointerId = null;
     };
 
     const onPointerLockChangeEvent = () => {
@@ -499,6 +759,7 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
 
     const onPointerDown = (ev: PointerEvent) => {
       if (modalOpenRef.current) return;
+      if (!mutedRef.current) unlockAudioContext();
       // In Pointer Lock mode, Left Click directly interacts with center crosshair target
       if (pointerLockedNow) {
         if (ev.button === 0 && currentAimMeta) {
@@ -507,33 +768,52 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
         }
         return;
       }
-      isDragging = true;
+      // Only start drag-look on primary button (left click / touch) so right-click never sticks
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      // Track a single dedicated pointerId for camera look so multi-touch analog works simultaneously
+      if (lookPointerId !== null) return;
+      lookPointerId = ev.pointerId;
       dragStartX = ev.clientX;
       dragStartY = ev.clientY;
       lastDragX = ev.clientX;
       lastDragY = ev.clientY;
-      renderer.domElement.style.cursor = 'grabbing';
+      // Keep the inspect/interact cursor while clicking an object; switch to grabbing only if dragging
+      if (!hoveredInteractive) {
+        renderer.domElement.style.cursor = 'grabbing';
+      }
     };
 
     const onPointerMove = (ev: PointerEvent) => {
       if (pointerLockedNow || modalOpenRef.current) return;
 
-      if (isDragging) {
+      if (lookPointerId !== null && ev.pointerId === lookPointerId) {
         const dx = ev.clientX - lastDragX;
         const dy = ev.clientY - lastDragY;
         lastDragX = ev.clientX;
         lastDragY = ev.clientY;
         if (Math.hypot(ev.clientX - dragStartX, ev.clientY - dragStartY) > 3) {
           glideActive = false;
-          yaw -= dx * 0.0042;
-          pitch = THREE.MathUtils.clamp(pitch - dy * 0.0036, -1.22, 1.22);
+          renderer.domElement.style.cursor = 'grabbing';
+          // Normalize touch look speed across small iPhones and large iPads so swiping feels identical
+          const widthNorm =
+            ev.pointerType === 'touch'
+              ? Math.min(1.25, Math.max(0.75, 680 / Math.max(360, window.innerWidth)))
+              : 1;
+          const sensX = (ev.pointerType === 'touch' ? 0.0052 : 0.0042) * widthNorm;
+          const sensY = (ev.pointerType === 'touch' ? 0.0044 : 0.0036) * widthNorm;
+          yaw -= dx * sensX;
+          pitch = THREE.MathUtils.clamp(pitch - dy * sensY, -1.22, 1.22);
+          hoveredInteractive = null;
+          highlightMesh(null);
           setHoverInfo(null);
         }
         return;
       }
 
+      if (ev.pointerType === 'touch') return;
+
       const now = performance.now();
-      if (now - lastHoverTime < 45 || !currentRoom) return;
+      if (now - lastHoverTime < 24 || !currentRoom) return;
       lastHoverTime = now;
 
       updateMouseNdc(ev);
@@ -544,18 +824,21 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
         const hitMesh = hits[0].object as THREE.Mesh;
         const meta = hitMesh.userData.interactive as InteractiveMeta | undefined;
         if (meta) {
+          hoveredInteractive = meta;
           highlightMesh(hitMesh);
-          renderer.domElement.style.cursor = 'pointer';
+          renderer.domElement.style.cursor = getCursorForInteractive(meta.actionType);
           const rect = container.getBoundingClientRect();
           setHoverInfo({
             label: meta.label,
             subtitle: meta.subtitle,
+            actionType: meta.actionType,
             x: ev.clientX - rect.left,
             y: ev.clientY - rect.top,
           });
           return;
         }
       }
+      hoveredInteractive = null;
       highlightMesh(null);
       renderer.domElement.style.cursor = 'grab';
       setHoverInfo(null);
@@ -563,13 +846,18 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
 
     const onPointerUp = (ev: PointerEvent) => {
       if (pointerLockedNow) return;
-      const wasDragging = isDragging;
-      isDragging = false;
-      renderer.domElement.style.cursor = 'grab';
-      if (!wasDragging || !currentRoom || modalOpenRef.current) return;
+      if (lookPointerId === null || ev.pointerId !== lookPointerId) return;
+      lookPointerId = null;
+      if (!currentRoom || modalOpenRef.current) {
+        renderer.domElement.style.cursor = 'grab';
+        return;
+      }
 
       const dist = Math.hypot(ev.clientX - dragStartX, ev.clientY - dragStartY);
-      if (dist > 6) return; // Dragged to look around, not a click
+      if (dist > 8) {
+        renderer.domElement.style.cursor = 'grab';
+        return; // Dragged to look around, not a click/tap
+      }
 
       updateMouseNdc(ev);
       raycaster.setFromCamera(_mouse, camera);
@@ -578,14 +866,100 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
       if (hits.length > 0) {
         const meta = hits[0].object.userData.interactive as InteractiveMeta | undefined;
         if (meta) {
+          renderer.domElement.style.cursor = getCursorForInteractive(meta.actionType);
           onSelectRef.current(meta);
+          return;
         }
+      }
+      renderer.domElement.style.cursor = 'grab';
+    };
+
+    const onPointerCancel = (ev: PointerEvent) => {
+      if (lookPointerId === ev.pointerId) {
+        lookPointerId = null;
+        renderer.domElement.style.cursor = hoveredInteractive
+          ? getCursorForInteractive(hoveredInteractive.actionType)
+          : 'grab';
+      }
+    };
+
+    const onPointerLeaveCanvas = () => {
+      if (lookPointerId === null) {
+        hoveredInteractive = null;
+        highlightMesh(null);
+        renderer.domElement.style.cursor = 'grab';
+        setHoverInfo(null);
       }
     };
 
     const onDoubleClick = () => {
+      if (initDevice.isMobileOrTablet) return;
       if (!modalOpenRef.current && !pointerLockedNow) {
         requestLock();
+      }
+    };
+
+    const onContextMenu = () => {
+      lookPointerId = null;
+      renderer.domElement.style.cursor = 'grab';
+    };
+
+    // Desktop mouse wheel & MacBook trackpad two-finger scrolling in 3D view
+    const onWheel = (ev: WheelEvent) => {
+      if (modalOpenRef.current || entryAnim.active) return;
+      ev.preventDefault();
+      if (!mutedRef.current) unlockAudioContext();
+
+      // Normalize wheel delta across mouse notches (line/page) and MacBook trackpad smooth pixels
+      const unitScale = ev.deltaMode === 1 ? 18 : ev.deltaMode === 2 ? 120 : 1;
+      const dx = THREE.MathUtils.clamp(ev.deltaX * unitScale, -160, 160);
+      const dy = THREE.MathUtils.clamp(ev.deltaY * unitScale, -160, 160);
+
+      // Mac trackpad pinch-to-zoom (ctrlKey + wheel) -> smooth camera FOV zoom
+      if (ev.ctrlKey) {
+        camera.fov = THREE.MathUtils.clamp(camera.fov + dy * 0.08, 42, 76);
+        camera.updateProjectionMatrix();
+        return;
+      }
+
+      glideActive = false;
+
+      // Two-finger horizontal trackpad scroll (or Shift + mouse wheel) -> smooth camera look left/right
+      if (Math.abs(dx) > 0.5) {
+        yaw -= dx * 0.0032;
+      }
+      if (ev.shiftKey && Math.abs(dy) > 0.5) {
+        yaw -= dy * 0.0032;
+        return;
+      }
+
+      // Vertical scroll -> move smoothly forward/backward along view direction (or tilt view while movement locked)
+      if (Math.abs(dy) > 0.5) {
+        if (movementLockedRef.current || !currentRoom) {
+          pitch = THREE.MathUtils.clamp(pitch - dy * 0.0022, -1.22, 1.22);
+          return;
+        }
+        const step = THREE.MathUtils.clamp(-dy * 0.0065, -0.45, 0.45);
+        const sinY = Math.sin(yaw);
+        const cosY = Math.cos(yaw);
+        const modeNow = sceneModeRef.current;
+        const corrCount = corridorStationsRef.current.length;
+
+        const nextX = playerX - sinY * step;
+        if (!isPositionBlocked(nextX, playerZ, currentRoom.colliders, phaseRef.current, modeNow, corrCount)) {
+          playerX = nextX;
+        }
+        const nextZ = playerZ - cosY * step;
+        if (!isPositionBlocked(playerX, nextZ, currentRoom.colliders, phaseRef.current, modeNow, corrCount)) {
+          playerZ = nextZ;
+        }
+      }
+    };
+
+    // Prevent iOS Safari rubber-band scrolling while dragging to look around on the 3D canvas
+    const onTouchMovePreventScroll = (ev: TouchEvent) => {
+      if (!modalOpenRef.current) {
+        ev.preventDefault();
       }
     };
 
@@ -595,21 +969,38 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
     document.addEventListener('pointerlockchange', onPointerLockChangeEvent);
     document.addEventListener('mousemove', onMouseMoveLocked);
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerleave', onPointerLeaveCanvas);
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
+    renderer.domElement.addEventListener('contextmenu', onContextMenu);
+    renderer.domElement.addEventListener('touchmove', onTouchMovePreventScroll, { passive: false });
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('dblclick', onDoubleClick);
     renderer.domElement.style.cursor = 'grab';
 
-    // Resize listener
+    // Robust cross-device resize listener (Desktop, Mac, iOS Safari visualViewport, iPad split-view & orientation)
+    let orientResizeTimer = 0;
     const onResize = () => {
       if (!container) return;
-      const w = container.clientWidth || window.innerWidth;
-      const h = Math.max(1, container.clientHeight || window.innerHeight);
-      camera.aspect = w / h;
+      const { w, h } = getViewportSize();
+      const aspect = w / h;
+      camera.fov = aspect < 0.75 ? 74 : aspect < 1.0 ? 68 : 62;
+      camera.aspect = aspect;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
+    const onOrientationChange = () => {
+      onResize();
+      window.clearTimeout(orientResizeTimer);
+      orientResizeTimer = window.setTimeout(onResize, 200);
+    };
+
+    const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    resizeObserver?.observe(container);
     window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onOrientationChange);
+    window.visualViewport?.addEventListener('resize', onResize);
 
     // =========================================================================
     // MAIN ANIMATION LOOP (with Software WebGL afterDraw pacing)
@@ -671,13 +1062,50 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
           );
         }
 
-        // 2. NPC gentle breathing & lip-sync
+        // 2. Lifelike NPC breathing (feet stay planted), subtle head motion, eye blink & speech lip-sync
         for (let i = 0; i < currentRoom.npcGroups.length; i++) {
           const n = currentRoom.npcGroups[i];
-          n.group.position.y = n.baseY + Math.sin(elapsed * 2.1 + i) * 0.008;
+          const phase = i * 1.73;
+          const isTalking = n.isPrimary && speakingRef.current;
+
+          if (n.upperBody) {
+            const breath = Math.sin(elapsed * 1.85 + phase);
+            n.upperBody.scale.y = 1 + breath * 0.011;
+            n.upperBody.scale.z = 1 + breath * 0.014;
+            n.upperBody.rotation.x = isTalking ? Math.sin(elapsed * 2.8) * 0.016 : breath * 0.008;
+          } else {
+            n.group.position.y = n.baseY + Math.sin(elapsed * 1.9 + phase) * 0.005;
+          }
+
+          if (n.headGroup) {
+            const targetHeadYaw = isTalking
+              ? Math.sin(elapsed * 2.2) * 0.085
+              : Math.sin(elapsed * 0.65 + phase) * 0.055;
+            const targetHeadPitch = isTalking
+              ? Math.sin(elapsed * 4.4) * 0.048 - 0.01
+              : Math.sin(elapsed * 0.9 + phase) * 0.02;
+            const targetHeadRoll = isTalking
+              ? Math.sin(elapsed * 1.6) * 0.032
+              : Math.sin(elapsed * 0.45 + phase) * 0.016;
+            n.headGroup.rotation.y = THREE.MathUtils.damp(n.headGroup.rotation.y, targetHeadYaw, 5.5, dt);
+            n.headGroup.rotation.x = THREE.MathUtils.damp(n.headGroup.rotation.x, targetHeadPitch, 6.0, dt);
+            n.headGroup.rotation.z = THREE.MathUtils.damp(n.headGroup.rotation.z, targetHeadRoll, 5.0, dt);
+          }
+
+          if (n.eyelids && n.eyelids.length > 0) {
+            const blinkPeriod = 3.8 + (i % 3) * 0.85;
+            const blinkPhase = (elapsed + phase * 1.4) % blinkPeriod;
+            const isBlinking = blinkPhase > blinkPeriod - 0.13;
+            for (let e = 0; e < n.eyelids.length; e++) {
+              n.eyelids[e].visible = isBlinking;
+            }
+          }
+
           if (n.mouth) {
-            const talkScale = n.isPrimary && speakingRef.current ? 1.0 + Math.abs(Math.sin(elapsed * 16)) * 2.2 : 1.0;
-            n.mouth.scale.y = THREE.MathUtils.damp(n.mouth.scale.y, talkScale, 14, dt);
+            const speechWave =
+              Math.abs(Math.sin(elapsed * 13.5)) * 0.65 + Math.abs(Math.sin(elapsed * 21.0 + 0.8)) * 0.35;
+            const talkScale = isTalking ? 0.85 + speechWave * 1.75 : 0.72;
+            n.mouth.scale.y = THREE.MathUtils.damp(n.mouth.scale.y, talkScale, 15, dt);
           }
         }
 
@@ -687,11 +1115,17 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
         }
       }
 
-      // 4. First-Person Choreographed Walk-Through, Preset Glide, or WASD Locomotion
+      // 4. First-Person Choreographed Walk-Through, Preset Glide, or WASD + Virtual Analog Locomotion
       let entryBobY = 0;
       let entryBobSide = 0;
       let movedDistThisFrame = 0;
-      const isSprintingNow = Boolean(keys.ShiftLeft || keys.ShiftRight);
+      const analog = analogInputRef.current;
+      const analogSprinting = analog.mag >= 0.86;
+      const isSprintingNow = Boolean(keys.ShiftLeft || keys.ShiftRight || analogSprinting);
+
+      if (analog.mag > 0.05 && glideActive) {
+        glideActive = false;
+      }
 
       if (entryAnim.active) {
         entryAnim.t += dt;
@@ -768,19 +1202,29 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
         ) {
           glideActive = false;
         }
-      } else if (!modalOpenRef.current) {
-        const moveF =
+      } else if (!modalOpenRef.current && !movementLockedRef.current) {
+        const keyF =
           (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
-        const moveR =
+        const keyR =
           (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+
+        let moveF = keyF;
+        let moveR = keyR;
+        let speedScale = 1;
+
+        if (keyF === 0 && keyR === 0 && analog.mag > 0) {
+          moveF = analog.y;
+          moveR = analog.x;
+          speedScale = analogSprinting ? 1 : Math.max(0.35, analog.mag);
+        }
 
         let desiredVx = 0;
         let desiredVz = 0;
-        if (moveF !== 0 || moveR !== 0) {
+        if (Math.abs(moveF) > 0.001 || Math.abs(moveR) > 0.001) {
           const len = Math.hypot(moveF, moveR);
           const nf = moveF / len;
           const nr = moveR / len;
-          const speed = isSprintingNow ? SPRINT_SPEED : WALK_SPEED;
+          const speed = (isSprintingNow ? SPRINT_SPEED : WALK_SPEED) * speedScale;
 
           // Forward horizontal = (-sin(yaw), -cos(yaw)); Right = (cos(yaw), -sin(yaw))
           const sinY = Math.sin(yaw);
@@ -796,16 +1240,18 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
         if (currentRoom && (Math.abs(velX) > 0.002 || Math.abs(velZ) > 0.002)) {
           const prevX = playerX;
           const prevZ = playerZ;
+          const modeNow = sceneModeRef.current;
+          const corrCount = corridorStationsRef.current.length;
 
           const nextX = playerX + velX * dt;
-          if (!isPositionBlocked(nextX, playerZ, currentRoom.colliders, phaseRef.current)) {
+          if (!isPositionBlocked(nextX, playerZ, currentRoom.colliders, phaseRef.current, modeNow, corrCount)) {
             playerX = nextX;
           } else {
             velX = 0;
           }
 
           const nextZ = playerZ + velZ * dt;
-          if (!isPositionBlocked(playerX, nextZ, currentRoom.colliders, phaseRef.current)) {
+          if (!isPositionBlocked(playerX, nextZ, currentRoom.colliders, phaseRef.current, modeNow, corrCount)) {
             playerZ = nextZ;
           } else {
             velZ = 0;
@@ -813,6 +1259,10 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
 
           movedDistThisFrame = Math.hypot(playerX - prevX, playerZ - prevZ);
         }
+      } else if (movementLockedRef.current) {
+        velX = 0;
+        velZ = 0;
+        glideActive = false;
       }
 
       // 5. Realistic First-Person Head Bobbing & Distance-Driven Dynamic Footstep SFX
@@ -838,7 +1288,10 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
         if (strideDistAccum >= strideLength) {
           strideDistAccum -= strideLength;
           if (!mutedRef.current) {
-            const surface = getFloorSurfaceForTemplate(stationRef.current.templateId, playerZ);
+            const surface =
+              sceneModeRef.current === 'corridor'
+                ? 'tile'
+                : getFloorSurfaceForTemplate(stationRef.current.templateId, playerZ);
             playFootstep({
               stepIndex: footstepCounter++,
               surface,
@@ -905,17 +1358,27 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      window.clearTimeout(orientResizeTimer);
+      resizeObserver?.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onOrientationChange);
+      window.visualViewport?.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
       document.removeEventListener('pointerlockchange', onPointerLockChangeEvent);
       document.removeEventListener('mousemove', onMouseMoveLocked);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeaveCanvas);
+      renderer.domElement.removeEventListener('wheel', onWheel);
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
+      renderer.domElement.removeEventListener('touchmove', onTouchMovePreventScroll);
       renderer.domElement.removeEventListener('dblclick', onDoubleClick);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       if (document.pointerLockElement === renderer.domElement) {
         document.exitPointerLock?.();
       }
@@ -927,15 +1390,36 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Reload 3D room dynamically when station changes (Data-Driven architecture)
-  const firstStationLoadRef = useRef(true);
+  // Reload 3D Corridor or Station Room dynamically when mode/station/progress changes
+  const firstSceneLoadRef = useRef(true);
+  const lastLoadedKeyRef = useRef<string>('');
   useEffect(() => {
-    if (firstStationLoadRef.current) {
-      firstStationLoadRef.current = false;
+    const key =
+      sceneMode === 'corridor'
+        ? `corridor:${activeStationIndex}:${completedStationIds.join(',')}:${corridorStations.map((s) => s.id).join(',')}`
+        : `station:${station.id}`;
+
+    if (firstSceneLoadRef.current) {
+      firstSceneLoadRef.current = false;
+      lastLoadedKeyRef.current = key;
       return;
     }
-    sceneApiRef.current?.loadStation(station, station.isRestStation ? 'overview' : 'door');
-  }, [station]);
+    if (lastLoadedKeyRef.current === key) return;
+    lastLoadedKeyRef.current = key;
+
+    if (sceneMode === 'corridor') {
+      sceneApiRef.current?.loadCorridor(corridorStations, activeStationIndex, completedStationIds);
+    } else {
+      sceneApiRef.current?.loadStation(station, 'door');
+    }
+  }, [sceneMode, station, corridorStations, activeStationIndex, completedStationIds]);
+
+  // Smoothly walk down the corridor to the active station door when requested from HUD
+  useEffect(() => {
+    if (corridorWalkTrigger > 0 && sceneMode === 'corridor') {
+      sceneApiRef.current?.walkToCorridorStation(activeStationIndex);
+    }
+  }, [corridorWalkTrigger, sceneMode, activeStationIndex]);
 
   // Smoothly walk/glide player only when user explicitly clicks a quick viewpoint button
   const firstPresetRef = useRef(true);
@@ -944,22 +1428,28 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
       firstPresetRef.current = false;
       return;
     }
-    if (presetTrigger > 0) {
+    if (presetTrigger > 0 && sceneMode === 'station') {
       sceneApiRef.current?.setPreset(presetRef.current);
     }
-  }, [presetTrigger]);
+  }, [presetTrigger, sceneMode]);
 
-  // Trigger choreographed smooth 3D door opening & first-person walk-in on Phase 1 -> Phase 2
+  // Trigger choreographed smooth 3D door opening & first-person walk-in when entering room from corridor
+  const lastHandledEntryRef = useRef(0);
   useEffect(() => {
-    if (entryTrigger > 0) {
+    if (entryTrigger > 0 && entryTrigger !== lastHandledEntryRef.current && sceneMode === 'station') {
+      lastHandledEntryRef.current = entryTrigger;
       sceneApiRef.current?.startDoorEntry();
     }
-  }, [entryTrigger]);
+  }, [entryTrigger, sceneMode]);
 
-  // Clear keys & unlock pointer whenever a modal opens
+  // Clear keys, hover cursor, analog stick & unlock pointer whenever a modal opens
   useEffect(() => {
     if (modalOpen) {
+      analogInputRef.current.x = 0;
+      analogInputRef.current.y = 0;
+      analogInputRef.current.mag = 0;
       sceneApiRef.current?.clearKeys();
+      sceneApiRef.current?.clearHover();
       if (document.pointerLockElement) {
         document.exitPointerLock?.();
       }
@@ -975,9 +1465,9 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
 
   if (webglError) {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center bg-slate-900 text-slate-100 p-8 text-center">
+      <div className="w-full h-full flex flex-col items-center justify-center bg-[#243242] text-[#fbf0d4] p-8 text-center">
         <p className="text-lg font-semibold mb-2">Tampilan WebGL 3D Tidak Tersedia di Browser Ini</p>
-        <p className="text-sm text-slate-400 max-w-md">
+        <p className="text-sm text-[#e6c3cd] max-w-md">
           Anda tetap dapat menyelesaikan seluruh simulasi OSCE melalui tombol Worksheet, Referensi, Inspeksi Obat, dan Dialog NPC pada panel kontrol di bawah.
         </p>
       </div>
@@ -985,73 +1475,163 @@ export const OsceSceneCanvas: React.FC<OsceSceneCanvasProps> = ({
   }
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-slate-200 select-none">
+    <div className="relative w-full h-full overflow-hidden bg-[#fbf0d4] select-none touch-none">
       {/* Isolated WebGL canvas mount node */}
-      <div ref={mountRef} className="w-full h-full" />
+      <div ref={mountRef} className="w-full h-full touch-none" />
 
-      {/* FIRST-PERSON CENTER CROSSHAIR RETICLE (Minimal, static, zero pulsing dots) */}
-      {!modalOpen && phase !== 'phase3_transition' && (
+      {/* FIRST-PERSON CENTER CROSSHAIR RETICLE (Transforms into lens / interaction icon when aimed at clickable objects) */}
+      {!modalOpen && (sceneMode === 'corridor' || phase !== 'phase3_transition') && !isEnteringRoom && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
           <div className="relative flex items-center justify-center">
-            <div
-              className={`rounded-full border transition-all duration-150 ${
-                aimTarget
-                  ? 'w-5 h-5 border-2 border-teal-300'
-                  : isWalking
-                    ? 'w-2.5 h-2.5 border border-white/80'
-                    : 'w-2 h-2 border border-white/75'
-              }`}
-              style={{
-                backgroundColor: aimTarget ? 'rgba(20, 184, 166, 0.25)' : 'rgba(15, 23, 42, 0.45)',
-              }}
-            />
-            <div
-              className={`absolute w-1 h-1 rounded-full ${
-                aimTarget ? 'bg-teal-300' : 'bg-white'
-              }`}
-            />
-
-            {/* Center Aim Interaction Prompt */}
-            {aimTarget && (
+            {aimTarget ? (
               <div
-                className="absolute top-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-3 py-1.5 rounded-lg border border-teal-500/60 text-white shadow-lg text-center"
-                style={{ backgroundColor: 'rgba(15, 23, 42, 0.92)' }}
+                className="w-8 h-8 rounded-full border-2 border-[#e6c3cd] flex items-center justify-center shadow-lg transition-all duration-150"
+                style={{ backgroundColor: 'rgba(19, 32, 46, 0.78)' }}
               >
-                <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-teal-300">
-                  <span className="px-1.5 py-0.5 rounded bg-teal-700 text-white font-mono text-[10px]">
-                    {isPointerLocked ? 'KLIK / E' : 'E'}
+                {getInteractionCursorKind(aimTarget.actionType) === 'inspect' ? (
+                  <Search className="w-4 h-4 text-[#e6c3cd]" strokeWidth={2.4} />
+                ) : getInteractionCursorKind(aimTarget.actionType) === 'talk' ? (
+                  <MessageCircle className="w-4 h-4 text-[#e6c3cd]" strokeWidth={2.4} />
+                ) : (
+                  <Hand className="w-4 h-4 text-[#e6c3cd]" strokeWidth={2.4} />
+                )}
+              </div>
+            ) : (
+              <>
+                <div
+                  className={`rounded-full border transition-all duration-150 ${
+                    isWalking
+                      ? 'w-2.5 h-2.5 border border-[#fbf0d4]/85'
+                      : 'w-2 h-2 border border-[#fbf0d4]/80'
+                  }`}
+                  style={{ backgroundColor: 'rgba(36, 50, 66, 0.5)' }}
+                />
+                <div className="absolute w-1 h-1 rounded-full bg-[#fbf0d4]" />
+              </>
+            )}
+
+            {/* Center Aim Interaction Prompt (Tap-interactive on Mobile & Tablet!) */}
+            {aimTarget && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectObject(aimTarget);
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="pointer-events-auto sim-hud-panel absolute top-10 left-1/2 -translate-x-1/2 whitespace-nowrap px-3.5 py-1.5 rounded-lg border-[#ffe0ea] text-white text-center hover:border-white active:scale-95 transition-transform"
+              >
+                <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-white">
+                  <span className="px-1.5 py-0.5 rounded bg-[#e6c3cd] text-[#13202e] font-mono font-bold text-[10px]">
+                    {isMobileOrTablet ? 'TAP' : isPointerLocked ? 'KLIK / E' : 'E'}
                   </span>
                   <span>{aimTarget.label}</span>
                 </div>
-                <div className="text-[10px] text-slate-300 mt-0.5 max-w-[260px] truncate">{aimTarget.subtitle}</div>
-              </div>
+                <div className="text-[11px] font-medium text-[#f1f5f9] mt-0.5 max-w-[270px] truncate">{aimTarget.subtitle}</div>
+              </button>
             )}
           </div>
         </div>
       )}
 
-      {/* Pointer Lock Active Banner (top-center subtle cue so user knows ESC unlocks cursor) */}
+      {/* MOBILE & TABLET / iPAD VIRTUAL ANALOG JOYSTICK (Hidden while movementLocked or on Desktop) */}
+      {isMobileOrTablet &&
+        !modalOpen &&
+        !isEnteringRoom &&
+        !movementLocked &&
+        (sceneMode === 'corridor' || phase === 'phase1_read' || phase === 'phase2_work') && (
+          <VirtualAnalogStick
+            onChange={handleAnalogChange}
+            onStart={handleAnalogStart}
+            isTablet={device.isTablet}
+            bottomOffsetPx={
+              device.isLandscape && device.viewportHeight < 480
+                ? 14
+                : dockCollapsed
+                  ? 22
+                  : device.isTablet
+                    ? 136
+                    : 118
+            }
+          />
+        )}
+
+      {/* Corridor Movement Lock Banner during PA Voice Announcement */}
+      {movementLocked && sceneMode === 'corridor' && !modalOpen && (
+        <div className="pointer-events-none sim-hud-panel absolute top-20 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-lg border-[#ffe0ea] text-white text-center max-w-[92vw]">
+          <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#ffe0ea]">
+            TEMAN FARMASI · HIMBAUAN SUARA OSCE BERLANGSUNG
+          </div>
+          <div className="text-xs font-semibold text-white mt-0.5">
+            Harap dengarkan himbauan suara hingga selesai — gerak peserta akan terbuka otomatis setelah himbauan berakhir.
+          </div>
+        </div>
+      )}
+
+      {/* MOBILE & TABLET / iPAD RIGHT-HAND TOUCH INTERACT BUTTON (Positioned cleanly above AssistiveTouch orb) */}
+      {isMobileOrTablet &&
+        aimTarget &&
+        !modalOpen &&
+        !isEnteringRoom &&
+        (sceneMode === 'corridor' || phase === 'phase1_read' || phase === 'phase2_work') && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectObject(aimTarget);
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className={`fixed z-30 rounded-full border-2 border-[#13202e] text-[#13202e] bg-[#e6c3cd] active:scale-95 shadow-2xl font-bold flex flex-col items-center justify-center transition-transform select-none touch-none ${
+              device.isTablet ? 'w-18 h-18 text-xs' : 'w-15 h-15 text-[11px]'
+            }`}
+            style={{
+              right: device.isTablet ? 'max(1.1rem, env(safe-area-inset-right))' : 'max(0.875rem, env(safe-area-inset-right))',
+              bottom: `calc(${
+                device.isLandscape && device.viewportHeight < 480
+                  ? 84
+                  : device.isTablet
+                    ? 104
+                    : 96
+              }px + env(safe-area-inset-bottom))`,
+            }}
+          >
+            <span className="font-mono text-[10px] tracking-wide">TAP</span>
+            <span className="leading-tight">Buka</span>
+          </button>
+        )}
+
+      {/* Pointer Lock Active Banner */}
       {isPointerLocked && !modalOpen && (
-        <div
-          className="pointer-events-none absolute top-18 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-lg border border-teal-500/50 text-[11px] font-medium text-teal-100 shadow"
-          style={{ backgroundColor: 'rgba(15, 23, 42, 0.9)' }}
-        >
+        <div className="pointer-events-none sim-hud-panel absolute top-18 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-lg border-[#ffe0ea] text-[11px] font-semibold text-white">
           Mode First-Person Aktif · WASD Jalan · Shift Lari · Klik / E Interaksi · ESC Lepas Kursor
         </div>
       )}
 
-      {/* Crisp Mouse-Hover Tooltip when unlocked (solid rgba surface, no backdrop-filter over WebGL) */}
-      {hoverInfo && !isPointerLocked && !modalOpen && (
+      {/* Crisp Mouse-Hover Tooltip when unlocked (solid dark surface with inspect/interact icon badge) */}
+      {hoverInfo && !isPointerLocked && !modalOpen && !isMobileOrTablet && (
         <div
-          className="pointer-events-none absolute z-20 px-3 py-2 rounded-lg border border-teal-500/40 text-white shadow-lg max-w-xs"
+          className="pointer-events-none sim-hud-panel absolute z-20 px-3 py-2 rounded-lg border-[#ffe0ea] text-white max-w-xs flex items-start gap-2.5"
           style={{
-            left: Math.min(hoverInfo.x + 14, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 280),
-            top: Math.max(12, hoverInfo.y - 54),
-            backgroundColor: 'rgba(15, 23, 42, 0.94)',
+            left: Math.min(hoverInfo.x + 18, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 295),
+            top: Math.max(12, hoverInfo.y - 58),
           }}
         >
-          <div className="text-xs font-semibold text-teal-300 leading-tight">{hoverInfo.label}</div>
-          <div className="text-[11px] text-slate-300 mt-0.5 leading-snug">{hoverInfo.subtitle}</div>
+          <div className="mt-0.5 w-6 h-6 shrink-0 rounded-md bg-[#e6c3cd] text-[#13202e] flex items-center justify-center">
+            {getInteractionCursorKind(hoverInfo.actionType) === 'inspect' ? (
+              <Search className="w-3.5 h-3.5" strokeWidth={2.5} />
+            ) : getInteractionCursorKind(hoverInfo.actionType) === 'talk' ? (
+              <MessageCircle className="w-3.5 h-3.5" strokeWidth={2.5} />
+            ) : (
+              <Hand className="w-3.5 h-3.5" strokeWidth={2.5} />
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[#ffe0ea] leading-tight">{hoverInfo.label}</div>
+            <div className="text-[11px] font-medium text-white mt-0.5 leading-snug">{hoverInfo.subtitle}</div>
+            <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#e6c3cd] mt-1">
+              {getInteractionHintText(hoverInfo.actionType)}
+            </div>
+          </div>
         </div>
       )}
     </div>

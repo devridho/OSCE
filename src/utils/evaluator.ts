@@ -14,6 +14,117 @@ const ALL_COMPETENCIES: CompetencyKey[] = [
   'sikap_profesional',
 ];
 
+const ID_STOPWORDS = new Set([
+  'dan', 'atau', 'yang', 'pada', 'untuk', 'dengan', 'dari', 'saat', 'oleh', 'bila', 'jika',
+  'tidak', 'ada', 'karena', 'agar', 'serta', 'secara', 'dapat', 'bisa', 'dalam', 'ke', 'di',
+  'sebagai', 'seperti', 'lebih', 'hanya', 'tetap', 'harus', 'wajib', 'perlu', 'masih', 'sudah',
+  'belum', 'obat', 'pasien', 'sediaan', 'terhadap', 'melalui', 'sesuai', 'lain', 'lainnya',
+]);
+
+function normalizeText(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s.,/%+-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeWasteInput(raw: string): string {
+  const low = normalizeText(raw);
+  if (!low) return '';
+  if (low === 'safety_box' || low.includes('safety') || low.includes('tajam') || low.includes('jarum') || low.includes('spuit')) {
+    return 'safety_box';
+  }
+  if (low === 'ungu' || low.includes('ungu') || low.includes('sitotoksik') || low.includes('kemoterapi') || low.includes('kemo')) {
+    return 'ungu';
+  }
+  if (low === 'cokelat' || low.includes('cokelat') || low.includes('coklat') || low.includes('farmasi') || low.includes('kimia') || low.includes('kedaluwarsa') || low.includes('ed')) {
+    return 'cokelat';
+  }
+  if (low === 'kuning' || low.includes('kuning') || low.includes('infeksius') || low.includes('patologi') || low.includes('darah')) {
+    return 'kuning';
+  }
+  if (low === 'merah' || low.includes('merah') || low.includes('radioaktif')) {
+    return 'merah';
+  }
+  if (low === 'hitam' || low.includes('hitam') || low.includes('domestik') || low.includes('non-medis') || low.includes('non medis') || low.includes('umum')) {
+    return 'hitam';
+  }
+  return low;
+}
+
+export function evaluateTypedWorksheetText(
+  rawAnswer: string,
+  correctValues: string[],
+  options?: Array<{ value: string; label: string }>,
+): boolean {
+  const norm = normalizeText(rawAnswer);
+  if (!norm || norm.length < 2) return false;
+
+  // 1. Direct match or substring match against correctValues (supporting underscore-separated codes like "30_75" or "tremor_palpitasi")
+  for (const cv of correctValues) {
+    const cvLow = normalizeText(cv.replace(/_/g, ' '));
+    const cvRaw = cv.toLowerCase();
+    if (norm === cvRaw || norm === cvLow || (cvLow.length >= 3 && norm.includes(cvLow))) {
+      return true;
+    }
+    const parts = cvLow.split(' ').filter((p) => p.length >= 2 && !ID_STOPWORDS.has(p));
+    if (parts.length >= 2 && parts.every((p) => norm.includes(p))) {
+      return true;
+    }
+    if (parts.length === 1 && parts[0].length >= 4 && norm.includes(parts[0])) {
+      return true;
+    }
+  }
+
+  // 2. Semantic keyword matching against the target option's descriptive label (for converted select -> typed fields)
+  if (options && options.length > 0) {
+    const targetOptions = options.filter((o) =>
+      correctValues.some((cv) => cv.toLowerCase() === o.value.toLowerCase()),
+    );
+    const distractorOptions = options.filter((o) =>
+      !correctValues.some((cv) => cv.toLowerCase() === o.value.toLowerCase()),
+    );
+
+    const distractorTokens = new Set<string>();
+    distractorOptions.forEach((opt) => {
+      normalizeText(opt.label)
+        .split(' ')
+        .filter((t) => t.length >= 4 && !ID_STOPWORDS.has(t))
+        .forEach((t) => distractorTokens.add(t));
+    });
+
+    for (const opt of targetOptions) {
+      const labelNorm = normalizeText(opt.label);
+      if (norm === labelNorm || norm.includes(labelNorm)) return true;
+
+      const labelTokens = labelNorm
+        .split(' ')
+        .map((t) => t.replace(/[.,()/%]/g, ''))
+        .filter((t) => (t.length >= 3 || /^\d+$/.test(t)) && !ID_STOPWORDS.has(t));
+
+      const uniqueLabelTokens = Array.from(new Set(labelTokens));
+      const matchedTokens = uniqueLabelTokens.filter((t) => norm.includes(t));
+      const distinctiveMatched = matchedTokens.filter((t) => !distractorTokens.has(t) || /^\d+$/.test(t));
+
+      if (distinctiveMatched.length >= 2) return true;
+      if (distinctiveMatched.length === 1 && distinctiveMatched[0].length >= 6) return true;
+      if (uniqueLabelTokens.length <= 3 && matchedTokens.length >= Math.max(1, uniqueLabelTokens.length - 1)) {
+        return true;
+      }
+      // Common clinical abbreviations/synonyms for pharmacy OSCE
+      if (opt.value === 'saba' && (norm.includes('saba') || norm.includes('reliever') || norm.includes('pereda') || norm.includes('bronkodilator') || norm.includes('agonis beta'))) {
+        return true;
+      }
+      if (opt.value === 'tremor_palpitasi' && (norm.includes('tremor') || norm.includes('gemetar') || norm.includes('palpitasi') || norm.includes('berdebar') || norm.includes('takikardia'))) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 export function createInitialRuntime(stationId: string): StationRuntimeState {
   return {
     stationId,
@@ -171,18 +282,23 @@ export function evaluateStationResult(
     }
   }
 
-  // 6. Waste Sorting (Day 2 S10)
+  // 6. Waste Sorting (Day 2 S10) — supports typed free-text waste color/category
   if (station.requiresWasteSorting) {
     station.drugs.forEach((d) => {
       if (!d.wasteCategory) return;
       possible.penyelesaian_masalah += 15;
-      if (runtime.wasteSelections[d.id] === d.wasteCategory) {
+      const typed = normalizeWasteInput(runtime.wasteSelections[d.id] || '');
+      if (typed === d.wasteCategory) {
         earned.penyelesaian_masalah += 15;
       } else {
         missedItems.push(`Limbah "${d.name}" seharusnya masuk kantong ${d.wasteCategory.replace('_', ' ').toUpperCase()}.`);
       }
     });
-    if (station.drugs.every((d) => !d.wasteCategory || runtime.wasteSelections[d.id] === d.wasteCategory)) {
+    if (
+      station.drugs.every(
+        (d) => !d.wasteCategory || normalizeWasteInput(runtime.wasteSelections[d.id] || '') === d.wasteCategory,
+      )
+    ) {
       highlights.push('Klasifikasi seluruh 5 item limbah medis B3 tepat.');
     }
   }
@@ -207,7 +323,7 @@ export function evaluateStationResult(
     }
   }
 
-  // 8. Worksheet Fields Auto-Grading
+  // 8. Worksheet Fields Auto-Grading (supports typed free-text answers across all fields)
   station.worksheetFields.forEach((field) => {
     possible[field.competency] += field.points;
     const raw = runtime.worksheetAnswers[field.id];
@@ -215,7 +331,8 @@ export function evaluateStationResult(
 
     let isCorrect = false;
     if (field.numericTarget) {
-      const parsed = parseFloat(strVal.replace(',', '.'));
+      const numericMatch = strVal.replace(',', '.').match(/-?\d+(\.\d+)?/);
+      const parsed = numericMatch ? parseFloat(numericMatch[0]) : NaN;
       if (
         Number.isFinite(parsed) &&
         Math.abs(parsed - field.numericTarget.value) <= field.numericTarget.tolerance
@@ -223,8 +340,7 @@ export function evaluateStationResult(
         isCorrect = true;
       }
     } else if (field.correctValues && field.correctValues.length > 0) {
-      const low = strVal.toLowerCase();
-      isCorrect = field.correctValues.some((cv) => low === cv.toLowerCase() || low.includes(cv.toLowerCase()));
+      isCorrect = evaluateTypedWorksheetText(strVal, field.correctValues, field.options);
     } else if (strVal.length > 2) {
       isCorrect = true;
     }

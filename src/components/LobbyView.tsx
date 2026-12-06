@@ -4,6 +4,7 @@ import {
   BookOpen,
   CheckCircle2,
   Database,
+  Lock,
   Mic,
   Play,
   SlidersHorizontal,
@@ -62,29 +63,34 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         setMicTestState('error');
-        setMicTestMsg('Browser tidak mendukung akses mikrofon; mode ketik & pertanyaan cepat tetap aktif.');
+        setMicTestMsg('Browser tidak mendukung akses mikrofon; Anda tetap dapat mengetik pertanyaan wawancara.');
         return;
       }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((t) => t.stop());
       setMicTestState('ok');
-      setMicTestMsg('Mikrofon aktif dan siap untuk wawancara NPC (Template 6, 7, dan 9).');
+      setMicTestMsg('Mikrofon aktif dan siap digunakan di semua perangkat (Mac, iOS, iPad, Windows).');
     } catch {
       setMicTestState('error');
-      setMicTestMsg('Izin mikrofon belum diberikan. Anda tetap dapat mensimulasikan wawancara via teks & prompt.');
+      setMicTestMsg('Izin mikrofon belum diberikan. Aktifkan izin mikrofon browser atau gunakan input teks.');
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-6 py-4">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-8">
-          <div className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            Teman Farmasi OSCE 3D
+    <div className="min-h-[100dvh] bg-[#fbf0d4] text-[#233142] flex flex-col">
+      {/* Official TEMAN FARMASI Simulator Top Bar (Safe-Area Aware for iPhone/iPad/Desktop) */}
+      <header className="sticky top-0 z-30 bg-[#233142] text-[#fbf0d4] border-b-4 border-[#e6c3cd] safe-header pb-3">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2.5 sm:gap-6">
+          <div className="min-w-0">
+            <div className="text-[9px] sm:text-[10px] font-mono font-bold uppercase tracking-[0.14em] text-[#e6c3cd] truncate">
+              OFFICIAL 3D OSCE UKMPPAI SIMULATOR
+            </div>
+            <div className="text-sm sm:text-lg font-extrabold tracking-tight text-[#fbf0d4] truncate">
+              TEMAN FARMASI · OSCE 3D
+            </div>
           </div>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+          <nav className="hidden lg:flex items-center gap-2 text-xs font-bold shrink-0">
             {[
               { id: 'paket', label: 'Paket Ujian' },
               { id: 'template', label: '10 Template 3D' },
@@ -94,10 +100,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               <button
                 key={item.id}
                 onClick={() => setActiveNav(item.id as typeof activeNav)}
-                className={`whitespace-nowrap shrink-0 transition-colors pb-0.5 ${
-                  activeNav === item.id
-                    ? 'text-teal-700 font-semibold border-b-2 border-teal-700'
-                    : 'hover:text-slate-900'
+                className={`sim-btn px-3 py-2 text-xs whitespace-nowrap shrink-0 ${
+                  activeNav === item.id ? 'sim-btn-blush' : ''
                 }`}
               >
                 {item.label}
@@ -108,27 +112,29 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           <div className="flex items-center shrink-0">
             <button
               onClick={() => onStartFullExam(selectedDay)}
-              className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+              className="sim-btn sim-btn-accent px-3 sm:px-4 py-2 min-h-[40px] text-xs whitespace-nowrap shrink-0"
             >
-              Mulai Ujian Day {selectedDay}
+              <Play className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Masuk Lorong Day {selectedDay}</span>
+              <span className="sm:hidden">Mulai D{selectedDay}</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* Mobile Nav */}
-      <div className="md:hidden flex items-center gap-1 px-4 py-2 bg-white border-b border-slate-200 overflow-x-auto">
+      {/* Mobile & Tablet Tactile Navigation Bar */}
+      <div className="lg:hidden sticky top-[62px] sm:top-[68px] z-20 flex items-center gap-2 px-3 sm:px-6 py-2 bg-[#fdf7e9]/95 backdrop-blur-sm border-b-2 border-[#6d86a1]/30 overflow-x-auto">
         {[
           { id: 'paket', label: 'Paket Ujian' },
-          { id: 'template', label: '10 Template' },
-          { id: 'gamifikasi', label: 'Badge' },
-          { id: 'cms', label: 'CMS Soal' },
+          { id: 'template', label: '10 Template 3D' },
+          { id: 'gamifikasi', label: 'Peringkat & Badge' },
+          { id: 'cms', label: 'Bank Soal CMS' },
         ].map((item) => (
           <button
             key={item.id}
             onClick={() => setActiveNav(item.id as typeof activeNav)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-              activeNav === item.id ? 'bg-teal-700 text-white' : 'text-slate-600'
+            className={`sim-btn px-3.5 py-2 min-h-[38px] text-xs whitespace-nowrap shrink-0 ${
+              activeNav === item.id ? 'sim-btn-blush' : ''
             }`}
           >
             {item.label}
@@ -137,79 +143,79 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
       </div>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-8 space-y-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-8 safe-bottom space-y-5 sm:space-y-8">
         {activeNav === 'paket' && (
           <>
             {/* Hero Briefing & Session Setup */}
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-              <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-7 flex flex-col justify-between space-y-6">
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-stretch">
+              <div className="lg:col-span-8 sim-console rounded-md p-5 sm:p-7 flex flex-col justify-between space-y-5 sm:space-y-6">
                 <div className="space-y-3">
-                  <div className="text-xs font-medium text-teal-700">
-                    Simulator UKMPPAI Berbasis WebGL · Blueprint UKAI OSCE · 10 Template Modular
+                  <div className="text-xs font-mono font-bold uppercase tracking-wider text-[#465e78]">
+                    TEMAN FARMASI · LORONG 3D OSCE UKMPPAI · 10 STATION BERURUTAN
                   </div>
-                  <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight leading-tight max-w-2xl [text-wrap:balance]">
-                    Simulasi 3D OSCE Apoteker untuk Day 1 sampai Day 3
+                  <h1 className="text-2xl sm:text-4xl font-extrabold text-[#233142] tracking-tight leading-tight max-w-2xl [text-wrap:balance]">
+                    Simulator OSCE 3D Teman Farmasi — Station 1 sampai 10
                   </h1>
-                  <p className="text-sm sm:text-base text-slate-600 max-w-2xl leading-relaxed">
-                    Latih seluruh 6 kompetensi UKAI dalam 10 ruangan 3D interaktif dengan timer 3 fase (1 menit baca soal, 9 menit mengerjakan, 1 menit pindah ruangan), wawancara NPC bermikrofon, kondisi visual obat dinamis, dan evaluasi rapor otomatis.
+                  <p className="text-sm sm:text-base text-[#465e78] max-w-2xl leading-relaxed">
+                    Mulai dari lorong ujian 3D Teman Farmasi dengan 10 ruangan berhadapan, wawancara suara NPC lintas perangkat, kalkulator scientific, dan lembar kerja ketik mandiri sesuai alur resmi OSCE Apoteker.
                   </p>
                 </div>
 
                 {/* Participant Setup + Mic Check */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-slate-100">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t-2 border-[#6d86a1]/30">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    <label className="block text-xs font-bold text-[#233142] mb-1.5">
                       Nama Peserta Ujian
                     </label>
                     <div className="relative">
-                      <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <User className="w-4 h-4 text-[#6d86a1] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={participantName}
                         onChange={(e) => onChangeName(e.target.value)}
                         placeholder="Masukkan nama Anda..."
-                        className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                        className="w-full pl-9 pr-3 py-2 text-sm rounded sim-inset text-[#233142] focus:outline-none focus:border-[#465e78]"
                       />
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Uji Mikrofon Browser (Template 6, 7 & 9)
+                    <label className="block text-xs font-bold text-[#233142] mb-1.5">
+                      Uji Mikrofon Perangkat (Mac, iOS, iPad, Windows)
                     </label>
                     <div className="flex items-center gap-2">
                       <button
+                        type="button"
                         onClick={runMicTest}
-                        className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+                        className="sim-btn px-3.5 py-2 text-xs whitespace-nowrap"
                       >
-                        <Mic className="w-4 h-4 text-teal-700" />
+                        <Mic className="w-4 h-4 text-[#465e78]" />
                         Tes Mikrofon
                       </button>
                       <span
                         className={`text-xs truncate ${
                           micTestState === 'ok'
-                            ? 'text-emerald-700 font-medium'
+                            ? 'text-emerald-800 font-semibold'
                             : micTestState === 'error'
-                              ? 'text-amber-700'
-                              : 'text-slate-500'
+                              ? 'text-amber-800'
+                              : 'text-[#465e78]'
                         }`}
                       >
-                        {micTestMsg || 'Opsional — mode teks & prompt selalu tersedia'}
+                        {micTestMsg || 'Siap rekam suara langsung atau input teks'}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                {/* Day Selector & Primary CTA */}
-                <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-slate-100">
-                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                {/* Day Selector & Primary CTA (Flexible Mobile, Tablet & Desktop) */}
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-3.5 pt-4 border-t-2 border-[#6d86a1]/30">
+                  <div className="grid grid-cols-3 sm:flex items-center gap-1.5">
                     {([1, 2, 3] as DayId[]).map((d) => (
                       <button
+                        type="button"
                         key={d}
                         onClick={() => onSelectDay(d)}
-                        className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                          selectedDay === d
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
+                        className={`sim-btn px-3 sm:px-4 py-2.5 sm:py-2 min-h-[42px] text-xs whitespace-nowrap ${
+                          selectedDay === d ? 'sim-btn-active' : ''
                         }`}
                       >
                         Paket Day {d}
@@ -218,114 +224,160 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => onStartFullExam(selectedDay)}
-                    className="flex items-center gap-2 px-6 py-2.5 rounded-lg bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800 transition-colors whitespace-nowrap"
+                    className="sim-btn sim-btn-primary w-full sm:w-auto px-5 sm:px-6 py-3 sm:py-2.5 min-h-[44px] text-xs sm:text-sm text-center"
                   >
-                    <Play className="w-4 h-4" />
-                    Mulai 10 Station Day {selectedDay}
+                    <Play className="w-4 h-4 text-[#e6c3cd] shrink-0" />
+                    <span>Masuk Lorong OSCE Teman Farmasi (Station 1)</span>
                   </button>
                 </div>
               </div>
 
-              {/* Right Column: Candidate Progress & 6 Competencies Briefing */}
-              <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-6 flex flex-col justify-between space-y-5">
+              {/* Right Column: Candidate Badge Progress & 6 Competencies Briefing */}
+              <div className="lg:col-span-4 sim-console rounded-md p-6 flex flex-col justify-between space-y-5">
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-500">Progres Gamifikasi Peserta</span>
-                    <span className="text-xs font-mono font-semibold text-teal-700 tabular-nums">
-                      Level {levelInfo.level} · {totalXp} XP
+                    <span className="text-xs font-mono font-bold text-[#465e78]">TEMAN FARMASI · KOMPETENSI</span>
+                    <span className="text-xs font-mono font-bold text-[#233142] tabular-nums">
+                      {unlockedBadges.length}/{BADGE_DEFINITIONS.length} Badge
                     </span>
                   </div>
-                  <div className="text-lg font-bold text-slate-900">{levelInfo.title}</div>
-                  <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                  <div className="text-lg font-extrabold text-[#233142]">Kandidat OSCE Apoteker</div>
+                  <div className="w-full h-2.5 rounded-sm bg-[#e6c3cd]/50 border border-[#6d86a1]/45 overflow-hidden">
                     <div
-                      className="h-full bg-teal-600 transition-all duration-300"
-                      style={{ width: `${levelInfo.progressPercent}%` }}
+                      className="h-full bg-[#465e78] transition-all duration-300"
+                      style={{
+                        width: `${Math.round((unlockedBadges.length / Math.max(1, BADGE_DEFINITIONS.length)) * 100)}%`,
+                      }}
                     />
                   </div>
-                  <div className="text-xs text-slate-500 flex items-center justify-between tabular-nums">
-                    <span>Badge Terbuka: {unlockedBadges.length}/{BADGE_DEFINITIONS.length}</span>
-                    <span>Target Berikutnya: {levelInfo.nextLevelXp} XP</span>
+                  <div className="text-xs text-[#465e78] flex items-center justify-between tabular-nums">
+                    <span>Badge Kompetensi Terbuka</span>
+                    <span>Standar Lulus &ge; 70%</span>
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-slate-100 space-y-2.5">
-                  <div className="text-xs font-semibold text-slate-700">6 Kompetensi Penilaian UKAI</div>
+                <div className="pt-4 border-t-2 border-[#6d86a1]/30 space-y-2.5">
+                  <div className="text-xs font-bold text-[#233142]">6 Kompetensi Penilaian UKAI</div>
                   <div className="space-y-2">
                     {Object.entries(COMPETENCY_META).map(([key, meta]) => (
                       <div key={key} className="flex items-center justify-between text-xs">
-                        <span className="text-slate-700">{meta.shortLabel}</span>
-                        <span className="font-mono text-slate-500 tabular-nums">min. {meta.minStations} station</span>
+                        <span className="text-[#233142]">{meta.shortLabel}</span>
+                        <span className="font-mono text-[#465e78] tabular-nums">min. {meta.minStations} station</span>
                       </div>
                     ))}
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-100 text-xs text-slate-500">
-                  Aturan Waktu: 1 mnt baca pintu · 9 mnt kerja · 1 mnt pindah (Station 5 selalu Ruang Istirahat).
+                <div className="pt-3 border-t-2 border-[#6d86a1]/30 text-xs text-[#465e78] space-y-1">
+                  <div>Aturan Berurutan: Wajib masuk mulai Station 1 → 10 melalui lorong OSCE.</div>
+                  <div className="font-bold text-[#233142]">
+                    Alur Klinis: Dengarkan himbauan lorong → Baca soal di pintu → Gali info pasien → Resepkan obat &amp; ketik worksheet.
+                  </div>
                 </div>
               </div>
             </section>
 
-            {/* 10-Station Mapping Table for Selected Day (Lampiran F) */}
-            <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            {/* 10-Station Sequential Mapping Table for Selected Day */}
+            <section className="sim-console rounded-md overflow-hidden">
+              <div className="px-6 py-4 border-b-2 border-[#6d86a1]/35 flex flex-wrap items-center justify-between gap-3 bg-[#e6c3cd]/30">
                 <div>
-                  <h2 className="text-base font-semibold text-slate-900">
-                    Peta 10 Station Paket Ujian — Day {selectedDay}
+                  <h2 className="text-base font-bold text-[#233142]">
+                    TEMAN FARMASI — Urutan 10 Station di Lorong OSCE (Day {selectedDay})
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Pilih &ldquo;Mulai 10 Station&rdquo; untuk putaran penuh atau klik salah satu station untuk latihan langsung.
+                  <p className="text-xs text-[#465e78] mt-0.5">
+                    Tema dan kisi-kisi seluruh station dirahasiakan. Klik lembar soal di pintu tiap station secara berurutan dari Station 1 hingga 10.
                   </p>
                 </div>
-                <div className="text-xs text-slate-500 tabular-nums">
-                  9 Station Soal · 1 Ruang Istirahat (Station 5)
+                <div className="text-xs font-mono font-bold text-[#465e78] tabular-nums">
+                  10 STATION BERURUTAN · TEMAN FARMASI
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* Mobile & Narrow Tablet Card List (Zero Horizontal Scroll Required) */}
+              <div className="md:hidden divide-y divide-[#6d86a1]/25">
+                {dayStations.map((st) => {
+                  const isFirst = st.stationNumber === 1;
+                  const sideLabel = st.stationNumber % 2 === 1 ? 'Sisi Kiri Lorong' : 'Sisi Kanan Lorong';
+                  return (
+                    <div key={st.id} className="p-4 flex flex-col gap-2.5 bg-[#fdfaf2]/70">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-sm text-[#233142] tabular-nums">
+                          Station {st.stationNumber}
+                        </span>
+                        <span className="text-[11px] font-mono font-semibold text-[#465e78]">
+                          {sideLabel}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#465e78] leading-snug">
+                        Tema &amp; soal dirahasiakan — terbuka saat mengklik lembar soal di pintu Station {st.stationNumber}.
+                      </p>
+                      {isFirst ? (
+                        <button
+                          type="button"
+                          onClick={() => onStartSingleStation(st)}
+                          className="sim-btn sim-btn-primary w-full py-2.5 min-h-[42px] text-xs"
+                        >
+                          <Play className="w-3.5 h-3.5 text-[#e6c3cd]" />
+                          Mulai dari Station 1
+                        </button>
+                      ) : (
+                        <div className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-[#e6c3cd]/45 border border-[#6d86a1]/45 text-xs font-semibold text-[#465e78]">
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          <span>Terkunci · Selesaikan Station {st.stationNumber - 1}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Tablet Landscape & Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+                  <thead className="bg-[#fbf0d4] border-b border-[#6d86a1]/30 text-xs text-[#465e78]">
                     <tr>
                       <th className="text-left px-5 py-3 font-semibold">Station</th>
-                      <th className="text-left px-5 py-3 font-semibold">Judul Kasus</th>
-                      <th className="text-left px-5 py-3 font-semibold">Template Ruangan</th>
-                      <th className="text-left px-5 py-3 font-semibold">Mode Interaksi</th>
-                      <th className="text-right px-5 py-3 font-semibold">Aksi</th>
+                      <th className="text-left px-5 py-3 font-semibold">Posisi di Lorong</th>
+                      <th className="text-left px-5 py-3 font-semibold">Keterangan Soal</th>
+                      <th className="text-right px-5 py-3 font-semibold">Status Akses</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {dayStations.map((st) => (
-                      <tr key={st.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="px-5 py-3.5 font-mono font-semibold text-slate-900 whitespace-nowrap tabular-nums">
-                          S{st.stationNumber}
-                        </td>
-                        <td className="px-5 py-3.5">
-                          <div className="font-semibold text-slate-900">{st.title}</div>
-                          <div className="text-xs text-slate-500 mt-0.5">{st.shortSubtitle}</div>
-                        </td>
-                        <td className="px-5 py-3.5 text-xs text-slate-700">
-                          <span className="font-mono font-semibold text-teal-700">T{st.templateId}</span> · {st.blueprintArea}
-                        </td>
-                        <td className="px-5 py-3.5 text-xs text-slate-600">
-                          {st.isRestStation
-                            ? 'Istirahat (Tanpa Soal)'
-                            : st.hasMicInteraction
-                              ? 'Interaktif Mic & Dialog NPC'
-                              : st.hasStagedAcc
-                                ? 'Alur Bertahap ACC Penguji'
-                                : 'Objek 3D & Worksheet'}
-                        </td>
-                        <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                          <button
-                            onClick={() => onStartSingleStation(st)}
-                            className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:border-teal-700 hover:text-teal-800 transition-colors"
-                          >
-                            Masuk Station
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                  <tbody className="divide-y divide-[#6d86a1]/20">
+                    {dayStations.map((st) => {
+                      const isFirst = st.stationNumber === 1;
+                      const sideLabel = st.stationNumber % 2 === 1 ? 'Sisi Kiri Lorong' : 'Sisi Kanan Lorong';
+                      return (
+                        <tr key={st.id} className="hover:bg-[#e6c3cd]/20 transition-colors">
+                          <td className="px-5 py-3.5 font-mono font-bold text-[#233142] whitespace-nowrap tabular-nums">
+                            Station {st.stationNumber}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-[#465e78] whitespace-nowrap">
+                            {sideLabel}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-[#465e78]">
+                            Tema &amp; soal dirahasiakan — terbuka saat mengklik lembar soal di pintu Station {st.stationNumber}
+                          </td>
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                            {isFirst ? (
+                              <button
+                                type="button"
+                                onClick={() => onStartSingleStation(st)}
+                                className="sim-btn sim-btn-primary px-3.5 py-2 text-xs"
+                              >
+                                Mulai dari Station 1
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#e6c3cd]/45 border border-[#6d86a1]/45 text-xs font-semibold text-[#465e78]">
+                                <Lock className="w-3.5 h-3.5" />
+                                Terkunci · Selesaikan Station {st.stationNumber - 1}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -338,20 +390,20 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           <div className="space-y-8">
             <section className="space-y-4">
               <div>
-                <h2 className="text-xl font-bold text-slate-900">Arsitektur Data-Driven: 10 Template Ruangan 3D</h2>
-                <p className="text-sm text-slate-600 mt-1">
-                  Ilustrasi 3D dibuat sekali dalam 10 template ruangan modular; data soal, label kemasan, kondisi fisik obat, hasil lab/kurva, dan pohon dialog berganti dinamis untuk Day 1, Day 2, dan Day 3.
+                <h2 className="text-xl font-bold text-[#233142]">Arsitektur Data-Driven: 10 Template Ruangan 3D</h2>
+                <p className="text-sm text-[#465e78] mt-1">
+                  Ilustrasi 3D dibuat dalam 10 template ruangan farmasi lengkap sesuai blueprint UKAI; data soal, label kemasan, kondisi fisik obat, hasil lab/kurva, dan dialog berganti dinamis untuk Day 1–3.
                 </p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {Object.values(TEMPLATE_DIRECTORY).map((tpl) => (
-                  <div key={tpl.id} className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
-                    <div className="text-xs font-mono font-semibold text-teal-700">
+                  <div key={tpl.id} className="bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-5 space-y-3 shadow-sm">
+                    <div className="text-xs font-mono font-semibold text-[#465e78]">
                       Template {tpl.id} · {tpl.area} · {tpl.interactiveMic ? 'Mikrofon NPC' : 'Objek & Worksheet'}
                     </div>
-                    <h3 className="text-base font-semibold text-slate-900">{tpl.name}</h3>
-                    <div className="text-xs text-slate-500">{tpl.roomType}</div>
-                    <ul className="space-y-1 pt-2 border-t border-slate-100 text-xs text-slate-700">
+                    <h3 className="text-base font-semibold text-[#233142]">{tpl.name}</h3>
+                    <div className="text-xs text-[#465e78]">{tpl.roomType}</div>
+                    <ul className="space-y-1 pt-2 border-t border-[#6d86a1]/25 text-xs text-[#233142]">
                       {tpl.keyEquipment.map((eq, i) => (
                         <li key={i}>• {eq}</li>
                       ))}
@@ -361,30 +413,30 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               </div>
             </section>
 
-            <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-200">
-                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                  <Database className="w-4 h-4 text-teal-700" />
+            <section className="bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 overflow-hidden shadow-sm">
+              <div className="px-6 py-4 border-b border-[#6d86a1]/30 bg-[#e6c3cd]/25">
+                <h2 className="text-base font-semibold text-[#233142] flex items-center gap-2">
+                  <Database className="w-4 h-4 text-[#465e78]" />
                   Lampiran A — Bank Induk 35 Kategori Terapi Obat
                 </h2>
               </div>
               <div className="max-h-96 overflow-y-auto">
                 <table className="w-full text-xs">
-                  <thead className="bg-slate-50 border-b border-slate-200 sticky top-0">
+                  <thead className="bg-[#fbf0d4] border-b border-[#6d86a1]/30 sticky top-0">
                     <tr>
-                      <th className="text-left px-4 py-2.5 font-semibold text-slate-600">#</th>
-                      <th className="text-left px-4 py-2.5 font-semibold text-slate-600">Kategori Terapi</th>
-                      <th className="text-left px-4 py-2.5 font-semibold text-slate-600">Contoh Zat Aktif</th>
-                      <th className="text-left px-4 py-2.5 font-semibold text-slate-600">Bentuk Sediaan</th>
+                      <th className="text-left px-4 py-2.5 font-semibold text-[#465e78]">#</th>
+                      <th className="text-left px-4 py-2.5 font-semibold text-[#465e78]">Kategori Terapi</th>
+                      <th className="text-left px-4 py-2.5 font-semibold text-[#465e78]">Contoh Zat Aktif</th>
+                      <th className="text-left px-4 py-2.5 font-semibold text-[#465e78]">Bentuk Sediaan</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-[#6d86a1]/20">
                     {BANK_OBAT_CATEGORIES.map((cat) => (
                       <tr key={cat.id}>
-                        <td className="px-4 py-2.5 font-mono text-slate-500 tabular-nums">{cat.id}</td>
-                        <td className="px-4 py-2.5 font-semibold text-slate-900">{cat.category}</td>
-                        <td className="px-4 py-2.5 text-slate-700">{cat.examples}</td>
-                        <td className="px-4 py-2.5 text-slate-500">{cat.forms}</td>
+                        <td className="px-4 py-2.5 font-mono text-[#465e78] tabular-nums">{cat.id}</td>
+                        <td className="px-4 py-2.5 font-semibold text-[#233142]">{cat.category}</td>
+                        <td className="px-4 py-2.5 text-[#233142]">{cat.examples}</td>
+                        <td className="px-4 py-2.5 text-[#465e78]">{cat.forms}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -397,9 +449,9 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
         {/* TAB 3: Gamification Badges & Leaderboard */}
         {activeNav === 'gamifikasi' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <section className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-              <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                <Award className="w-5 h-5 text-teal-700" />
+            <section className="lg:col-span-7 bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-6 space-y-4 shadow-sm">
+              <h2 className="text-base font-semibold text-[#233142] flex items-center gap-2">
+                <Award className="w-5 h-5 text-[#465e78]" />
                 Koleksi Badge Kompetensi UKAI
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -409,49 +461,48 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     <div
                       key={b.id}
                       className={`p-4 rounded-lg border ${
-                        unlocked ? 'bg-teal-50/60 border-teal-300' : 'bg-slate-50/70 border-slate-200 opacity-75'
+                        unlocked ? 'bg-[#e6c3cd]/35 border-[#6d86a1]' : 'bg-[#fbf0d4]/70 border-[#6d86a1]/30 opacity-80'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-slate-900">{b.title}</span>
-                        {unlocked && <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" />}
+                        <span className="text-sm font-semibold text-[#233142]">{b.title}</span>
+                        {unlocked && <CheckCircle2 className="w-4 h-4 text-[#465e78] shrink-0" />}
                       </div>
-                      <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">{b.description}</p>
-                      <div className="text-[11px] font-medium text-slate-500 mt-2">{b.requirement}</div>
+                      <p className="text-xs text-[#465e78] mt-1.5 leading-relaxed">{b.description}</p>
+                      <div className="text-[11px] font-medium text-[#465e78] mt-2">{b.requirement}</div>
                     </div>
                   );
                 })}
               </div>
             </section>
 
-            <section className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-              <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                <Trophy className="w-5 h-5 text-amber-600" />
+            <section className="lg:col-span-5 bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-6 space-y-4 shadow-sm">
+              <h2 className="text-base font-semibold text-[#233142] flex items-center gap-2">
+                <Trophy className="w-5 h-5 text-[#6d86a1]" />
                 Papan Peringkat (Leaderboard OSCE)
               </h2>
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-[#6d86a1]/20">
                 {leaderboard.map((entry, idx) => (
                   <div key={entry.id} className="py-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-6 text-sm font-mono font-bold text-slate-500 tabular-nums">
+                      <span className="w-6 text-sm font-mono font-bold text-[#465e78] tabular-nums">
                         #{idx + 1}
                       </span>
                       <div
-                        className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
-                        style={{ backgroundColor: entry.avatarColor }}
+                        className="w-8 h-8 rounded-full flex items-center justify-center text-[#fbf0d4] text-xs font-bold shrink-0"
+                        style={{ backgroundColor: '#465e78' }}
                       >
                         {entry.name.slice(0, 2).toUpperCase()}
                       </div>
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold text-slate-900 truncate">{entry.name}</div>
-                        <div className="text-xs text-slate-500 truncate">
+                        <div className="text-sm font-semibold text-[#233142] truncate">{entry.name}</div>
+                        <div className="text-xs text-[#465e78] truncate">
                           Day {entry.day} · {entry.levelTitle}
                         </div>
                       </div>
                     </div>
                     <div className="text-right shrink-0 font-mono tabular-nums">
-                      <div className="text-sm font-bold text-teal-700">{entry.scorePercent}%</div>
-                      <div className="text-[11px] text-slate-500">{entry.xp} XP</div>
+                      <div className="text-sm font-bold text-[#465e78]">{entry.scorePercent}%</div>
                     </div>
                   </div>
                 ))}
@@ -460,26 +511,26 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           </div>
         )}
 
-        {/* TAB 4: Data-Driven CMS Bank Soal (Dosen Editor — including Day 3 Station 10!) */}
+        {/* TAB 4: Data-Driven CMS Bank Soal */}
         {activeNav === 'cms' && (
-          <section className="bg-white rounded-xl border border-slate-200 p-6 space-y-5">
+          <section className="bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-6 space-y-5 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                  <SlidersHorizontal className="w-4 h-4 text-teal-700" />
+                <h2 className="text-base font-semibold text-[#233142] flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-[#465e78]" />
                   CMS Bank Soal Dosen (Arsitektur Data-Driven)
                 </h2>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-[#465e78] mt-1">
                   Tim farmasi/dosen dapat mengubah skenario soal, memetakan Day 3 Station 10 ke salah satu dari 10 template 3D, atau mengganti kondisi obat tanpa mengubah kode 3D.
                 </p>
               </div>
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              <div className="flex items-center gap-1 p-1 bg-[#e6c3cd]/45 rounded-lg">
                 {([1, 2, 3] as DayId[]).map((d) => (
                   <button
                     key={d}
                     onClick={() => onSelectDay(d)}
                     className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
-                      selectedDay === d ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                      selectedDay === d ? 'bg-[#465e78] text-[#fbf0d4] shadow-sm' : 'text-[#233142]'
                     }`}
                   >
                     Day {d}
@@ -488,14 +539,14 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               </div>
             </div>
 
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+            <div className="divide-y divide-[#6d86a1]/20 border border-[#6d86a1]/35 rounded-lg bg-white/70">
               {dayStations.map((st) => (
                 <div key={st.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold text-slate-900">
+                    <div className="text-sm font-semibold text-[#233142]">
                       Day {st.day} · Station {st.stationNumber}: {st.title}
                     </div>
-                    <div className="text-xs text-slate-500 mt-0.5">
+                    <div className="text-xs text-[#465e78] mt-0.5">
                       Template {st.templateId} ({st.templateName}) · {st.drugs.length} objek obat · {st.worksheetFields.length} butir rubrik
                     </div>
                   </div>
@@ -503,16 +554,16 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     {!st.isRestStation && (
                       <button
                         onClick={() => setEditingStation(st)}
-                        className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:border-teal-700 hover:text-teal-800"
+                        className="px-3 py-1.5 rounded-lg border border-[#6d86a1]/45 bg-[#fdf7e9] text-xs font-semibold text-[#233142] hover:bg-[#e6c3cd]/40"
                       >
                         Edit Soal
                       </button>
                     )}
                     <button
-                      onClick={() => onStartSingleStation(st)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                      onClick={() => onStartFullExam(st.day)}
+                      className="px-3 py-1.5 rounded-lg bg-[#465e78] text-[#fbf0d4] text-xs font-semibold hover:bg-[#354b62]"
                     >
-                      Uji di 3D
+                      Buka Lorong Day {st.day}
                     </button>
                   </div>
                 </div>

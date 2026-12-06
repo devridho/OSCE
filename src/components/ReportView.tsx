@@ -74,10 +74,10 @@ const CompetencyRadarSvg: React.FC<{ averages: Record<CompetencyKey, number> }> 
           </g>
         );
       })}
-      <polygon points={polyPoints} fill="rgba(13, 148, 136, 0.24)" stroke="#0f766e" strokeWidth={2.2} />
+      <polygon points={polyPoints} fill="rgba(109, 134, 161, 0.28)" stroke="#465e78" strokeWidth={2.2} />
       {COMP_KEYS.map((k, i) => {
         const pt = pointAt(i, averages[k]);
-        return <circle key={k} cx={pt.x} cy={pt.y} r={3.5} fill="#0f766e" />;
+        return <circle key={k} cx={pt.x} cy={pt.y} r={3.8} fill="#465e78" stroke="#e6c3cd" strokeWidth={1.5} />;
       })}
     </svg>
   );
@@ -112,21 +112,30 @@ export const ReportView: React.FC<ReportViewProps> = ({
   });
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-14">
-      <header className="bg-white border-b border-slate-200 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-6">
-          <div className="text-lg font-bold text-slate-900 whitespace-nowrap">Rapor Evaluasi OSCE UKMPPAI</div>
-          <div className="flex items-center gap-2 shrink-0">
+    <div className="min-h-[100dvh] bg-[#fbf0d4] text-[#233142] pb-14 safe-bottom">
+      <header className="sticky top-0 z-30 bg-[#233142] text-[#fbf0d4] border-b-4 border-[#e6c3cd] safe-header pb-3.5">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-[0.14em] text-[#e6c3cd] truncate">
+              TEMAN FARMASI · SIMULATOR OSCE UKMPPAI
+            </div>
+            <div className="text-base sm:text-lg font-extrabold text-[#fbf0d4] truncate">
+              Rapor Evaluasi Kompetensi OSCE
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
             <button
+              type="button"
               onClick={onReplayDay}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              className="sim-btn flex-1 sm:flex-none px-3.5 py-2 min-h-[40px] text-xs whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Ulangi Day {day}
             </button>
             <button
+              type="button"
               onClick={onBackToLobby}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 whitespace-nowrap"
+              className="sim-btn sim-btn-blush flex-1 sm:flex-none px-4 py-2 min-h-[40px] text-xs whitespace-nowrap"
             >
               <Home className="w-3.5 h-3.5" />
               Kembali ke Lobby
@@ -135,36 +144,38 @@ export const ReportView: React.FC<ReportViewProps> = ({
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-6 pt-8 space-y-8">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-6 sm:space-y-8">
         {/* Top Summary Strip */}
-        <section className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <div className="text-xs text-slate-500">Peserta · Paket Ujian</div>
-            <div className="text-base font-bold text-slate-900 mt-1 truncate">{participantName}</div>
-            <div className="text-xs text-slate-500 mt-1">
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+          <div className="bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-5 shadow-sm">
+            <div className="text-xs text-[#465e78]">Peserta · Paket Ujian</div>
+            <div className="text-base font-bold text-[#233142] mt-1 truncate">{participantName}</div>
+            <div className="text-xs text-[#465e78] mt-1">
               Day {day} · {results.length} station selesai
             </div>
           </div>
-          <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <div className="text-xs text-slate-500">Nilai Rata-Rata OSCE</div>
-            <div className="text-3xl font-mono font-bold text-slate-900 tabular-nums mt-1">{overallScore}%</div>
-            <div className={`text-xs font-semibold mt-1 ${passed ? 'text-emerald-700' : 'text-amber-700'}`}>
+          <div className="bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-5 shadow-sm">
+            <div className="text-xs text-[#465e78]">Nilai Rata-Rata OSCE</div>
+            <div className="text-3xl font-mono font-bold text-[#233142] tabular-nums mt-1">{overallScore}%</div>
+            <div className={`text-xs font-semibold mt-1 ${passed ? 'text-emerald-800' : 'text-amber-800'}`}>
               {passed ? 'KOMPETEN (Lulus Batas >= 70%)' : 'PERLU LATIHAN LANJUTAN (< 70%)'}
             </div>
           </div>
-          <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <div className="text-xs text-slate-500">Perolehan XP & Level</div>
-            <div className="text-2xl font-mono font-bold text-teal-700 tabular-nums mt-1">+{sessionXp} XP</div>
-            <div className="text-xs text-slate-600 mt-1">
-              Level {levelInfo.level} · {levelInfo.title}
+          <div className="bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-5 shadow-sm">
+            <div className="text-xs text-[#465e78]">Station Dinilai</div>
+            <div className="text-2xl font-mono font-bold text-[#465e78] tabular-nums mt-1">
+              {gradedStations.length} Station
+            </div>
+            <div className="text-xs text-[#465e78] mt-1">
+              {passed ? 'Memenuhi standar OSCE UKMPPAI' : 'Target kelulusan minimal 70%'}
             </div>
           </div>
-          <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <div className="text-xs text-slate-500">Badge Kompetensi</div>
-            <div className="text-2xl font-mono font-bold text-slate-900 tabular-nums mt-1">
+          <div className="bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-5 shadow-sm">
+            <div className="text-xs text-[#465e78]">Badge Kompetensi</div>
+            <div className="text-2xl font-mono font-bold text-[#233142] tabular-nums mt-1">
               {allUnlockedBadges.length}/{BADGE_DEFINITIONS.length}
             </div>
-            <div className="text-xs text-teal-700 font-medium mt-1">
+            <div className="text-xs text-[#465e78] font-medium mt-1">
               {newlyUnlockedBadges.length > 0
                 ? `+${newlyUnlockedBadges.length} badge baru terbuka`
                 : 'Terus tingkatkan skor >= 80%'}
@@ -174,25 +185,25 @@ export const ReportView: React.FC<ReportViewProps> = ({
 
         {/* 6 Competencies Radar & Bar Breakdown */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-6 flex flex-col items-center justify-center">
-            <h2 className="text-sm font-semibold text-slate-900 self-start mb-2">Grafik 6 Kompetensi UKAI</h2>
+          <div className="lg:col-span-5 bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-6 flex flex-col items-center justify-center shadow-sm">
+            <h2 className="text-sm font-semibold text-[#233142] self-start mb-2">Grafik 6 Kompetensi UKAI</h2>
             <CompetencyRadarSvg averages={compAverages} />
           </div>
-          <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-            <h2 className="text-sm font-semibold text-slate-900">Rincian Skor per Kompetensi</h2>
+          <div className="lg:col-span-7 bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-6 space-y-4 shadow-sm">
+            <h2 className="text-sm font-semibold text-[#233142]">Rincian Skor per Kompetensi</h2>
             <div className="space-y-3.5">
               {COMP_KEYS.map((k) => {
                 const val = compAverages[k];
                 return (
                   <div key={k} className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-800">{COMPETENCY_META[k].label}</span>
-                      <span className="font-mono font-semibold text-slate-900 tabular-nums">{val}%</span>
+                      <span className="font-medium text-[#233142]">{COMPETENCY_META[k].label}</span>
+                      <span className="font-mono font-semibold text-[#233142] tabular-nums">{val}%</span>
                     </div>
-                    <div className="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="w-full h-2.5 rounded-full bg-[#e6c3cd]/45 overflow-hidden">
                       <div
                         className={`h-full rounded-full ${
-                          val >= 80 ? 'bg-emerald-600' : val >= 65 ? 'bg-teal-600' : 'bg-amber-500'
+                          val >= 80 ? 'bg-[#465e78]' : val >= 65 ? 'bg-[#6d86a1]' : 'bg-amber-600'
                         }`}
                         style={{ width: `${val}%` }}
                       />
@@ -205,30 +216,29 @@ export const ReportView: React.FC<ReportViewProps> = ({
         </section>
 
         {/* Station-by-Station Pembahasan & Feedback Penguji */}
-        <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200">
-            <h2 className="text-base font-semibold text-slate-900">
+        <section className="bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 overflow-hidden shadow-sm">
+          <div className="px-6 py-4 border-b border-[#6d86a1]/30 bg-[#e6c3cd]/25">
+            <h2 className="text-base font-semibold text-[#233142]">
               Rincian Skor, Pembahasan & Feedback Penguji per Station
             </h2>
           </div>
-          <div className="divide-y divide-slate-200">
+          <div className="divide-y divide-[#6d86a1]/20">
             {results.map((r) => (
               <div key={r.stationId} className="p-6 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-mono text-teal-700 font-semibold">
+                    <div className="text-xs font-mono text-[#465e78] font-semibold">
                       Station {r.stationNumber} · Template {r.templateId}
                     </div>
-                    <h3 className="text-base font-semibold text-slate-900 mt-0.5">{r.title}</h3>
+                    <h3 className="text-base font-semibold text-[#233142] mt-0.5">{r.title}</h3>
                   </div>
                   <div className="text-right font-mono tabular-nums">
-                    <div className="text-xl font-bold text-slate-900">{r.scorePercent}%</div>
-                    <div className="text-xs text-teal-700">+{r.earnedXp} XP</div>
+                    <div className="text-xl font-bold text-[#233142]">{r.scorePercent}%</div>
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
-                  <span className="font-semibold text-slate-900">Pembahasan UKMPPAI: </span>
+                <div className="p-3.5 rounded-lg bg-[#fbf0d4] border border-[#6d86a1]/30 text-xs text-[#233142] leading-relaxed">
+                  <span className="font-semibold text-[#243242]">Pembahasan UKMPPAI: </span>
                   {r.pembahasan}
                 </div>
 
@@ -267,40 +277,40 @@ export const ReportView: React.FC<ReportViewProps> = ({
 
         {/* Newly Unlocked Badges & Leaderboard */}
         <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-3">
-            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <Award className="w-4 h-4 text-teal-700" />
+          <div className="bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-6 space-y-3 shadow-sm">
+            <h2 className="text-sm font-semibold text-[#233142] flex items-center gap-2">
+              <Award className="w-4 h-4 text-[#465e78]" />
               Badge Kompetensi Anda
             </h2>
             <div className="space-y-2">
               {BADGE_DEFINITIONS.filter((b) => allUnlockedBadges.includes(b.id)).map((b) => (
-                <div key={b.id} className="p-3 rounded-lg bg-teal-50/70 border border-teal-200">
-                  <div className="text-xs font-semibold text-teal-950">{b.title}</div>
-                  <div className="text-[11px] text-teal-800 mt-0.5">{b.description}</div>
+                <div key={b.id} className="p-3 rounded-lg bg-[#e6c3cd]/35 border border-[#6d86a1]/40">
+                  <div className="text-xs font-semibold text-[#233142]">{b.title}</div>
+                  <div className="text-[11px] text-[#465e78] mt-0.5">{b.description}</div>
                 </div>
               ))}
               {allUnlockedBadges.length === 0 && (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-[#465e78]">
                   Capai skor &ge; 80% pada station KIE, DRP, Steril, Stabilitas, QC, RKO, atau Pemusnahan untuk membuka badge.
                 </p>
               )}
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-3">
-            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-amber-600" />
+          <div className="bg-[#fdf7e9] rounded-xl border border-[#6d86a1]/40 p-6 space-y-3 shadow-sm">
+            <h2 className="text-sm font-semibold text-[#233142] flex items-center gap-2">
+              <Trophy className="w-4 h-4 text-[#6d86a1]" />
               Papan Peringkat Terbaru
             </h2>
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-[#6d86a1]/20">
               {leaderboard.slice(0, 6).map((e, i) => (
                 <div key={e.id} className="py-2 flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-800">
-                    <span className="font-mono text-slate-400 mr-2">#{i + 1}</span>
-                    {e.name} <span className="text-slate-400">· Day {e.day}</span>
+                  <span className="font-medium text-[#233142]">
+                    <span className="font-mono text-[#6d86a1] mr-2">#{i + 1}</span>
+                    {e.name} <span className="text-[#465e78]">· Day {e.day}</span>
                   </span>
-                  <span className="font-mono font-semibold text-teal-700 tabular-nums">
-                    {e.scorePercent}% · {e.xp} XP
+                  <span className="font-mono font-semibold text-[#465e78] tabular-nums">
+                    {e.scorePercent}%
                   </span>
                 </div>
               ))}
